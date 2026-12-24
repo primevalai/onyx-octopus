@@ -12,11 +12,11 @@ pub struct SqliteSnapshotStore {
 }
 
 impl SqliteSnapshotStore {
-    pub fn new(pool: SqlitePool, table_name: Option<String>) -> Self {
-        Self {
+    pub fn new(pool: SqlitePool, table_name: Option<String>) -> Result<Self> {
+        Ok(Self {
             pool,
             table_name: table_name.unwrap_or_else(|| "aggregate_snapshots".to_string()),
-        }
+        })
     }
 
     pub async fn initialize(&self) -> Result<()> {

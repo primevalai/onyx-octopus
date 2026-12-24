@@ -186,7 +186,8 @@ impl PySnapshotService {
                     .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Database error: {e}")))?;
 
                 // Create and initialize snapshot store
-                let store = SqliteSnapshotStore::new(pool, None);
+                let store = SqliteSnapshotStore::new(pool, None)
+                    .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Database error: {e}")))?;
                 store.initialize().await
                     .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Database error: {e}")))?;
 
