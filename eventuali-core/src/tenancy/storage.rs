@@ -389,7 +389,8 @@ impl TenantEventBatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::sqlite::SQLiteBackend;
+    use crate::event::EventData;
+    use crate::store::{sqlite::SQLiteBackend, EventStoreConfig};
     use crate::tenancy::isolation::{TenantIsolation, IsolationPolicy};
     use crate::tenancy::quota::{TenantQuota};
     use crate::tenancy::tenant::{TenantConfig, ResourceLimits};
@@ -400,7 +401,8 @@ mod tests {
         let tenant_id = TenantId::new("test-tenant".to_string()).unwrap();
         
         // Create in-memory SQLite backend
-        let mut backend = SQLiteBackend::new("sqlite://:memory:".to_string()).unwrap();
+        let config = EventStoreConfig::sqlite_with_pool(":memory:".to_string(), 1);
+        let mut backend = SQLiteBackend::new(&config).await.unwrap();
         backend.initialize().await.unwrap();
         
         // Set up isolation and quota
