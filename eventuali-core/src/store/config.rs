@@ -1,4 +1,23 @@
+use crate::{EventualiError, Result};
 use serde::{Deserialize, Serialize};
+
+/// PostgreSQL cuts longer identifiers without an error.
+const MAX_TABLE_NAME_LENGTH: usize = 63;
+
+/// Checks a table name before it becomes part of an SQL statement.
+pub(crate) fn validate_table_name(name: &str) -> Result<()> {
+    let valid = name.len() <= MAX_TABLE_NAME_LENGTH
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+
+    if valid {
+        Ok(())
+    } else {
+        Err(EventualiError::Configuration(format!(
+            "Invalid table name {name:?}: use 1 to {MAX_TABLE_NAME_LENGTH} ASCII letters, digits or underscores, and do not start with a digit"
+        )))
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum EventStoreConfig {

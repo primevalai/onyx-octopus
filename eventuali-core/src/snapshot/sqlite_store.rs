@@ -1,4 +1,5 @@
 use super::{AggregateSnapshot, SnapshotStore, SnapshotConfig, SnapshotCompression};
+use crate::store::config::validate_table_name;
 use crate::{AggregateId, AggregateVersion, Result, EventualiError};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -13,10 +14,10 @@ pub struct SqliteSnapshotStore {
 
 impl SqliteSnapshotStore {
     pub fn new(pool: SqlitePool, table_name: Option<String>) -> Result<Self> {
-        Ok(Self {
-            pool,
-            table_name: table_name.unwrap_or_else(|| "aggregate_snapshots".to_string()),
-        })
+        let table_name = table_name.unwrap_or_else(|| "aggregate_snapshots".to_string());
+        validate_table_name(&table_name)?;
+
+        Ok(Self { pool, table_name })
     }
 
     pub async fn initialize(&self) -> Result<()> {

@@ -1,5 +1,5 @@
 use crate::{
-    store::{traits::EventStoreBackend, EventStoreConfig},
+    store::{config::validate_table_name, traits::EventStoreBackend, EventStoreConfig},
     Event, EventData, EventMetadata, AggregateId, AggregateVersion, Result, EventualiError,
 };
 use async_trait::async_trait;
@@ -23,6 +23,12 @@ impl SQLiteBackend {
                 max_connections,
                 table_name,
             } => {
+                let table_name = table_name
+                    .as_deref()
+                    .unwrap_or("events")
+                    .to_string();
+                validate_table_name(&table_name)?;
+
                 let pool = if database_path == ":memory:" {
                     // For in-memory databases, use the simple connection string
                     sqlx::sqlite::SqlitePoolOptions::new()
@@ -64,11 +70,6 @@ impl SQLiteBackend {
                         .connect_with(connect_options)
                         .await?
                 };
-
-                let table_name = table_name
-                    .as_deref()
-                    .unwrap_or("events")
-                    .to_string();
 
                 let backend = Self { pool, table_name };
                 Ok(backend)

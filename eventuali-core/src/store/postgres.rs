@@ -1,5 +1,5 @@
 use crate::{
-    store::{traits::EventStoreBackend, EventStoreConfig},
+    store::{config::validate_table_name, traits::EventStoreBackend, EventStoreConfig},
     Event, EventData, EventMetadata, AggregateId, AggregateVersion, Result, EventualiError,
 };
 use async_trait::async_trait;
@@ -27,15 +27,16 @@ impl PostgreSQLBackend {
                 max_connections,
                 table_name,
             } => {
-                let pool = sqlx::postgres::PgPoolOptions::new()
-                    .max_connections(max_connections.unwrap_or(10))
-                    .connect(connection_string)
-                    .await?;
-
                 let table_name = table_name
                     .as_deref()
                     .unwrap_or("events")
                     .to_string();
+                validate_table_name(&table_name)?;
+
+                let pool = sqlx::postgres::PgPoolOptions::new()
+                    .max_connections(max_connections.unwrap_or(10))
+                    .connect(connection_string)
+                    .await?;
 
                 let backend = Self { pool, table_name };
                 Ok(backend)
