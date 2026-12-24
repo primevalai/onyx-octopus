@@ -211,7 +211,7 @@ uv add eventuali[dev] eventuali-api-server[dev] eventuali-mcp-server[dev]
 eventuali-mcp-server
 ├── eventuali-api-server  
 │   └── eventuali (core)
-└── fastmcp>=2.0.0
+└── mcp>=1.30.0,<2
 
 eventuali-api-server  
 ├── eventuali (core)

@@ -10,7 +10,7 @@ The GitHub Actions workflow has been updated to automatically publish **all thre
 |---------|-------------|--------------|
 | **eventuali** | Core event sourcing library (Rust+Python) | `pydantic>=2.0.0` |
 | **eventuali-api-server** | FastAPI REST API server | `eventuali` + `fastapi` + `uvicorn` |
-| **eventuali-mcp-server** | Model Context Protocol server | `eventuali-api-server` + `fastmcp>=2.0.0` |
+| **eventuali-mcp-server** | Model Context Protocol server | `eventuali-api-server` + `mcp>=1.30.0,<2` |
 
 ## 🚀 Automated Workflow
 
