@@ -247,7 +247,7 @@ jobs:
       run: |
         mkdir -p dist
         echo "Copying all packages to dist/:"
-        find artifacts/ -name "*.whl" -o -name "*.tar.gz" -exec cp {} dist/ \;
+        find artifacts/ \( -name "*.whl" -o -name "*.tar.gz" \) -exec cp {} dist/ \;
         echo "Final dist/ contents:"
         ls -la dist/
         echo "Dist file count: $(ls -1 dist/ | wc -l)"
@@ -392,7 +392,7 @@ jobs:
       run: |
         mkdir -p dist
         echo "Copying all packages to dist/:"
-        find artifacts/ -name "*.whl" -o -name "*.tar.gz" -exec cp {} dist/ \;
+        find artifacts/ \( -name "*.whl" -o -name "*.tar.gz" \) -exec cp {} dist/ \;
         echo "Final dist/ contents:"
         ls -la dist/
         echo "Dist file count: $(ls -1 dist/ | wc -l)"
