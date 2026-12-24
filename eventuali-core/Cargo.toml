@@ -31,11 +31,6 @@ regex = "1.10"
 rusqlite = { workspace = true }
 
 # Observability dependencies
-opentelemetry = { workspace = true }
-opentelemetry-otlp = { workspace = true }
-opentelemetry_sdk = { workspace = true }
-tracing-opentelemetry = { workspace = true }
-prometheus = { workspace = true }
 metrics = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }
 log = { workspace = true }

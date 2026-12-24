@@ -1,6 +1,7 @@
 use eventuali_core::{
     Event, EventData, EventStoreConfig, create_event_store
 };
+use sqlx::AssertSqlSafe;
 use uuid::Uuid;
 
 // Note: These tests require PostgreSQL to be running
@@ -35,13 +36,13 @@ async fn setup_postgres_test_db() -> Option<Box<dyn eventuali_core::EventStore +
 /// Create an empty schema and return its name and a URL that selects it.
 async fn create_empty_schema(pool: &sqlx::PgPool) -> (String, String) {
     let schema = format!("test_{}", Uuid::new_v4().simple());
-    sqlx::raw_sql(&format!("CREATE SCHEMA {schema}")).execute(pool).await.unwrap();
+    sqlx::raw_sql(AssertSqlSafe(format!("CREATE SCHEMA {schema}"))).execute(pool).await.unwrap();
     let url = format!("{POSTGRES_URL}?options[search_path]={schema}");
     (schema, url)
 }
 
 async fn drop_schema(pool: &sqlx::PgPool, schema: &str) {
-    sqlx::raw_sql(&format!("DROP SCHEMA {schema} CASCADE")).execute(pool).await.unwrap();
+    sqlx::raw_sql(AssertSqlSafe(format!("DROP SCHEMA {schema} CASCADE"))).execute(pool).await.unwrap();
 }
 
 #[tokio::test]
@@ -74,7 +75,7 @@ async fn test_postgres_failed_setup_changes_nothing() {
     let (schema, url) = create_empty_schema(&pool).await;
 
     // The first index fits this table; the second one needs a missing column
-    sqlx::raw_sql(&format!("CREATE TABLE {schema}.events (aggregate_id VARCHAR)"))
+    sqlx::raw_sql(AssertSqlSafe(format!("CREATE TABLE {schema}.events (aggregate_id VARCHAR)")))
         .execute(&pool)
         .await
         .unwrap();
@@ -149,7 +150,7 @@ async fn test_postgres_existing_schema_does_not_wait_for_writers() {
     }
 
     let mut writer = pool.begin().await.unwrap();
-    sqlx::raw_sql(&format!("LOCK TABLE {schema}.events IN ROW EXCLUSIVE MODE"))
+    sqlx::raw_sql(AssertSqlSafe(format!("LOCK TABLE {schema}.events IN ROW EXCLUSIVE MODE")))
         .execute(&mut *writer)
         .await
         .unwrap();

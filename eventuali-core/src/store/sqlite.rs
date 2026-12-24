@@ -112,7 +112,7 @@ impl SQLiteBackend {
             self.table_name, self.table_name
         );
 
-        sqlx::query(&create_events_table)
+        sqlx::query(sqlx::AssertSqlSafe(create_events_table.as_str()))
             .execute(&self.pool)
             .await?;
 
@@ -156,7 +156,7 @@ impl EventStoreBackend for SQLiteBackend {
                 self.table_name
             );
 
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(event.id.to_string())
                 .bind(&event.aggregate_id)
                 .bind(&event.aggregate_type)
@@ -213,13 +213,13 @@ impl EventStoreBackend for SQLiteBackend {
         };
 
         let rows = if let Some(version) = from_version {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(aggregate_id)
                 .bind(version)
                 .fetch_all(&self.pool)
                 .await?
         } else {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(aggregate_id)
                 .fetch_all(&self.pool)
                 .await?
@@ -263,13 +263,13 @@ impl EventStoreBackend for SQLiteBackend {
         };
 
         let rows = if let Some(version) = from_version {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(aggregate_type)
                 .bind(version)
                 .fetch_all(&self.pool)
                 .await?
         } else {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(aggregate_type)
                 .fetch_all(&self.pool)
                 .await?
@@ -290,7 +290,7 @@ impl EventStoreBackend for SQLiteBackend {
             self.table_name
         );
 
-        let row = sqlx::query(&query)
+        let row = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
             .bind(aggregate_id)
             .fetch_optional(&self.pool)
             .await?;
