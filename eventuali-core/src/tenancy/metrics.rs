@@ -993,14 +993,15 @@ mod tests {
 
     #[test]
     fn test_aggregated_metric() {
-        let points = vec![
-            &MetricDataPoint::new(10.0),
-            &MetricDataPoint::new(20.0),
-            &MetricDataPoint::new(30.0),
-            &MetricDataPoint::new(40.0),
+        let points = [
+            MetricDataPoint::new(10.0),
+            MetricDataPoint::new(20.0),
+            MetricDataPoint::new(30.0),
+            MetricDataPoint::new(40.0),
         ];
+        let point_refs: Vec<&MetricDataPoint> = points.iter().collect();
         
-        let agg = AggregatedMetric::from_points("test".to_string(), &points);
+        let agg = AggregatedMetric::from_points("test".to_string(), &point_refs);
         assert_eq!(agg.min, 10.0);
         assert_eq!(agg.max, 40.0);
         assert_eq!(agg.avg, 25.0);
