@@ -14,7 +14,7 @@ Like **npm** for Node.js and **NuGet** for .NET, Eventuali is now ready for **Py
 
 2. **🤖 Automated CI/CD** (`.github/workflows/`)
    - **Cross-platform builds**: Windows, macOS, Linux (x86_64 + ARM64)
-   - **Python compatibility**: 3.8 - 3.12 support
+   - **Python compatibility**: 3.9 - 3.12 support
    - **Trusted publishing**: Secure, no API tokens needed
    - **Two-stage deployment**: TestPyPI → PyPI
 

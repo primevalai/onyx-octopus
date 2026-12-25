@@ -4,7 +4,7 @@ use eventuali_core::{Event as CoreEvent, EventData, EventMetadata};
 use uuid::Uuid;
 use std::collections::HashMap;
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct PyEvent {
     pub inner: CoreEvent,
@@ -42,7 +42,7 @@ impl PyEvent {
 
     #[staticmethod]
     #[pyo3(signature = (data_dict))]
-    pub fn from_dict(data_dict: &PyDict) -> PyResult<Self> {
+    pub fn from_dict(data_dict: &Bound<'_, PyDict>) -> PyResult<Self> {
         // Extract all required fields from the dictionary
         let id_str: String = data_dict.get_item("event_id")
             .ok()
@@ -76,7 +76,7 @@ impl PyEvent {
         let data_value = data_dict.get_item("data")?
             .ok_or_else(|| PyErr::new::<pyo3::exceptions::PyKeyError, _>("Missing data"))?;
         
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let json_module = py.import("json")?;
             let json_str: String = json_module.call_method1("dumps", (data_value,))?.extract()?;
             let json_value: serde_json::Value = serde_json::from_str(&json_str)
@@ -97,7 +97,7 @@ impl PyEvent {
             
             // Parse metadata
             let metadata = if let Ok(Some(meta_dict)) = data_dict.get_item("metadata") {
-                let meta_dict = meta_dict.downcast::<PyDict>()?;
+                let meta_dict = meta_dict.cast::<PyDict>()?;
                 let causation_id = meta_dict.get_item("causation_id")
                     .ok()
                     .and_then(|v| v)
@@ -114,7 +114,7 @@ impl PyEvent {
                     .and_then(|v| v.extract::<String>().ok());
                 
                 let headers = if let Ok(Some(headers_dict)) = meta_dict.get_item("headers") {
-                    let headers_dict = headers_dict.downcast::<PyDict>()?;
+                    let headers_dict = headers_dict.cast::<PyDict>()?;
                     let mut headers = HashMap::new();
                     for (k, v) in headers_dict.iter() {
                         let key: String = k.extract()?;
@@ -201,7 +201,7 @@ impl PyEvent {
         }
     }
 
-    pub fn to_dict(&self, py: Python) -> PyResult<PyObject> {
+    pub fn to_dict(&self, py: Python) -> PyResult<Py<PyAny>> {
         let dict = PyDict::new(py);
         
         dict.set_item("event_id", self.inner.id.to_string())?;

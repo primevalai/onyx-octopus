@@ -1,5 +1,5 @@
 use pyo3::prelude::*;
-use pyo3::types::PyType;
+use pyo3::types::{PyList, PyType};
 use pyo3::exceptions::PyRuntimeError;
 use eventuali_core::security::{
     EventEncryption as CoreEventEncryption, KeyManager as CoreKeyManager, 
@@ -52,7 +52,7 @@ pub struct PyEventEncryption {
 }
 
 /// Python wrapper for KeyManager  
-#[pyclass(name = "KeyManager")]
+#[pyclass(name = "KeyManager", from_py_object)]
 #[derive(Clone)]
 pub struct PyKeyManager {
     pub(crate) inner: CoreKeyManager,
@@ -71,7 +71,7 @@ pub struct PyEncryptedEventData {
 }
 
 /// Python wrapper for EncryptionAlgorithm
-#[pyclass(name = "EncryptionAlgorithm")]
+#[pyclass(name = "EncryptionAlgorithm", from_py_object)]
 #[derive(Clone)]
 pub struct PyEncryptionAlgorithm {
     pub(crate) inner: CoreEncryptionAlgorithm,
@@ -89,7 +89,7 @@ impl PyEventEncryption {
 
     /// Create encryption instance with a key manager containing a single key
     #[classmethod]
-    pub fn with_generated_key(_cls: &PyType, key_id: String) -> PyResult<Self> {
+    pub fn with_generated_key(_cls: &Bound<'_, PyType>, key_id: String) -> PyResult<Self> {
         let key = CoreKeyManager::generate_key(key_id.clone())
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
         CoreEventEncryption::with_key(key_id, key.key_data)
@@ -99,7 +99,7 @@ impl PyEventEncryption {
 
     /// Create encryption instance from a key manager
     #[classmethod]
-    pub fn from_key_manager(_cls: &PyType, key_manager: PyKeyManager) -> Self {
+    pub fn from_key_manager(_cls: &Bound<'_, PyType>, key_manager: PyKeyManager) -> Self {
         Self {
             inner: CoreEventEncryption::new(key_manager.inner),
         }
@@ -173,7 +173,7 @@ impl PyKeyManager {
 
     /// Generate a new AES-256 key
     #[classmethod]
-    pub fn generate_key(_cls: &PyType, id: String) -> PyResult<PyEncryptionKey> {
+    pub fn generate_key(_cls: &Bound<'_, PyType>, id: String) -> PyResult<PyEncryptionKey> {
         CoreKeyManager::generate_key(id)
             .map(|inner| PyEncryptionKey { inner })
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))
@@ -182,7 +182,7 @@ impl PyKeyManager {
     /// Generate a key from a password using PBKDF2
     #[classmethod]
     pub fn derive_key_from_password(
-        _cls: &PyType,
+        _cls: &Bound<'_, PyType>,
         id: String,
         password: String,
         salt: Vec<u8>,
@@ -271,7 +271,7 @@ impl PyEncryptedEventData {
 
     /// Deserialize from base64 string
     #[classmethod]
-    pub fn from_base64(_cls: &PyType, data: String) -> PyResult<Self> {
+    pub fn from_base64(_cls: &Bound<'_, PyType>, data: String) -> PyResult<Self> {
         CoreEncryptedEventData::from_base64(&data)
             .map(|inner| Self { inner })
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))
@@ -289,7 +289,7 @@ impl PyEncryptionAlgorithm {
 
     /// Create AES-256-GCM algorithm
     #[classmethod]
-    pub fn aes256gcm(_cls: &PyType) -> Self {
+    pub fn aes256gcm(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreEncryptionAlgorithm::Aes256Gcm,
         }
@@ -303,7 +303,7 @@ pub struct PyRbacManager {
 }
 
 /// Python wrapper for User
-#[pyclass(name = "User")]
+#[pyclass(name = "User", from_py_object)]
 #[derive(Clone)]
 pub struct PyUser {
     #[allow(dead_code)] // Inner field used by PyO3 for Python integration
@@ -311,7 +311,7 @@ pub struct PyUser {
 }
 
 /// Python wrapper for Role
-#[pyclass(name = "Role")]
+#[pyclass(name = "Role", from_py_object)]
 #[derive(Clone)]
 pub struct PyRole {
     #[allow(dead_code)] // Inner field used by PyO3 for Python integration
@@ -319,7 +319,7 @@ pub struct PyRole {
 }
 
 /// Python wrapper for Permission
-#[pyclass(name = "Permission")]
+#[pyclass(name = "Permission", from_py_object)]
 #[derive(Clone)]
 pub struct PyPermission {
     #[allow(dead_code)] // Inner field used by PyO3 for Python integration
@@ -327,7 +327,7 @@ pub struct PyPermission {
 }
 
 /// Python wrapper for SecurityLevel
-#[pyclass(name = "SecurityLevel")]
+#[pyclass(name = "SecurityLevel", from_py_object)]
 #[derive(Clone)]
 pub struct PySecurityLevel {
     #[allow(dead_code)] // Inner field used by PyO3 for Python integration
@@ -335,7 +335,7 @@ pub struct PySecurityLevel {
 }
 
 /// Python wrapper for Session
-#[pyclass(name = "Session")]
+#[pyclass(name = "Session", from_py_object)]
 #[derive(Clone)]
 pub struct PySession {
     #[allow(dead_code)] // Inner field used by PyO3 for Python integration
@@ -343,7 +343,7 @@ pub struct PySession {
 }
 
 /// Python wrapper for AccessDecision
-#[pyclass(name = "AccessDecision")]
+#[pyclass(name = "AccessDecision", from_py_object)]
 #[derive(Clone)]
 pub struct PyAccessDecision {
     #[allow(dead_code)] // Inner field used by PyO3 for Python integration
@@ -351,7 +351,7 @@ pub struct PyAccessDecision {
 }
 
 /// Python wrapper for AuditEntry
-#[pyclass(name = "AuditEntry")]
+#[pyclass(name = "AuditEntry", from_py_object)]
 #[derive(Clone)]
 pub struct PyAuditEntry {
     #[allow(dead_code)] // Inner field used by PyO3 for Python integration
@@ -366,7 +366,8 @@ pub struct PySecurityUtils;
 impl PySecurityUtils {
     /// Generate a cryptographically secure random salt
     #[classmethod]
-    pub fn generate_salt(_cls: &PyType, length: Option<usize>) -> Vec<u8> {
+    #[pyo3(signature = (length=None))]
+    pub fn generate_salt<'py>(cls: &Bound<'py, PyType>, length: Option<usize>) -> PyResult<Bound<'py, PyList>> {
         let len = length.unwrap_or(32);
         use std::time::{SystemTime, UNIX_EPOCH};
         
@@ -389,12 +390,14 @@ impl PySecurityUtils {
             *byte = byte.wrapping_add(i as u8);
         }
         
-        salt
+        // A Vec<u8> would become bytes; callers get a list
+        PyList::new(cls.py(), salt)
     }
 
     /// Benchmark encryption performance
     #[classmethod] 
-    pub fn benchmark_encryption(_cls: &PyType, iterations: Option<usize>) -> PyResult<HashMap<String, f64>> {
+    #[pyo3(signature = (iterations=None))]
+    pub fn benchmark_encryption(_cls: &Bound<'_, PyType>, iterations: Option<usize>) -> PyResult<HashMap<String, f64>> {
         let iter_count = iterations.unwrap_or(1000);
         let key = CoreKeyManager::generate_key("benchmark-key".to_string())
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
@@ -471,6 +474,7 @@ impl PyRbacManager {
     }
 
     /// Authenticate user and return session token
+    #[pyo3(signature = (username, password, ip_address=None))]
     pub fn authenticate(&mut self, username: String, password: String, ip_address: Option<String>) -> PyResult<String> {
         self.inner
             .authenticate(&username, &password, ip_address)
@@ -478,6 +482,7 @@ impl PyRbacManager {
     }
 
     /// Check access permission
+    #[pyo3(signature = (token, resource, action, context=None))]
     pub fn check_access(&mut self, token: String, resource: String, action: String, context: Option<HashMap<String, String>>) -> PyAccessDecision {
         let decision = self.inner.check_access(&token, &resource, &action, context);
         PyAccessDecision { inner: decision }
@@ -496,6 +501,7 @@ impl PyRbacManager {
     }
 
     /// Get audit trail
+    #[pyo3(signature = (limit=None))]
     pub fn get_audit_trail(&self, limit: Option<usize>) -> Vec<PyAuditEntry> {
         self.inner
             .get_audit_trail(limit)
@@ -517,31 +523,31 @@ impl PyRbacManager {
 impl PySecurityLevel {
     /// Create Public security level
     #[classmethod]
-    pub fn public(_cls: &PyType) -> Self {
+    pub fn public(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreSecurityLevel::Public }
     }
 
     /// Create Internal security level
     #[classmethod]
-    pub fn internal(_cls: &PyType) -> Self {
+    pub fn internal(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreSecurityLevel::Internal }
     }
 
     /// Create Confidential security level
     #[classmethod]
-    pub fn confidential(_cls: &PyType) -> Self {
+    pub fn confidential(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreSecurityLevel::Confidential }
     }
 
     /// Create Secret security level
     #[classmethod]
-    pub fn secret(_cls: &PyType) -> Self {
+    pub fn secret(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreSecurityLevel::Secret }
     }
 
     /// Create TopSecret security level
     #[classmethod]
-    pub fn top_secret(_cls: &PyType) -> Self {
+    pub fn top_secret(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreSecurityLevel::TopSecret }
     }
 
@@ -666,56 +672,56 @@ pub struct PyAuditManager {
 }
 
 /// Python wrapper for AuditTrailEntry
-#[pyclass(name = "AuditTrailEntry")]
+#[pyclass(name = "AuditTrailEntry", from_py_object)]
 #[derive(Clone)]
 pub struct PyAuditTrailEntry {
     pub(crate) inner: CoreAuditTrailEntry,
 }
 
 /// Python wrapper for AuditEventType
-#[pyclass(name = "AuditEventType")]
+#[pyclass(name = "AuditEventType", from_py_object)]
 #[derive(Clone)]
 pub struct PyAuditEventType {
     pub(crate) inner: CoreAuditEventType,
 }
 
 /// Python wrapper for AuditOutcome
-#[pyclass(name = "AuditOutcome")]
+#[pyclass(name = "AuditOutcome", from_py_object)]
 #[derive(Clone)]
 pub struct PyAuditOutcome {
     pub(crate) inner: CoreAuditOutcome,
 }
 
 /// Python wrapper for RiskLevel
-#[pyclass(name = "RiskLevel")]
+#[pyclass(name = "RiskLevel", from_py_object)]
 #[derive(Clone)]
 pub struct PyRiskLevel {
     pub(crate) inner: CoreRiskLevel,
 }
 
 /// Python wrapper for DataClassification
-#[pyclass(name = "DataClassification")]
+#[pyclass(name = "DataClassification", from_py_object)]
 #[derive(Clone)]
 pub struct PyDataClassification {
     pub(crate) inner: CoreDataClassification,
 }
 
 /// Python wrapper for ComplianceTag
-#[pyclass(name = "ComplianceTag")]
+#[pyclass(name = "ComplianceTag", from_py_object)]
 #[derive(Clone)]
 pub struct PyComplianceTag {
     pub(crate) inner: CoreComplianceTag,
 }
 
 /// Python wrapper for ComplianceReport
-#[pyclass(name = "ComplianceReport")]
+#[pyclass(name = "ComplianceReport", from_py_object)]
 #[derive(Clone)]
 pub struct PyComplianceReport {
     pub(crate) inner: CoreComplianceReport,
 }
 
 /// Python wrapper for IntegrityStatus
-#[pyclass(name = "IntegrityStatus")]
+#[pyclass(name = "IntegrityStatus", from_py_object)]
 #[derive(Clone)]
 pub struct PyIntegrityStatus {
     pub(crate) inner: CoreIntegrityStatus,
@@ -739,7 +745,7 @@ impl PyAuditManager {
 
     /// Create audit manager with compliance frameworks
     #[classmethod]
-    pub fn with_compliance(_cls: &PyType, frameworks: Vec<PyComplianceTag>) -> Self {
+    pub fn with_compliance(_cls: &Bound<'_, PyType>, frameworks: Vec<PyComplianceTag>) -> Self {
         let core_frameworks = frameworks.into_iter().map(|f| f.inner).collect();
         Self {
             inner: CoreAuditManager::with_compliance(core_frameworks),
@@ -747,6 +753,7 @@ impl PyAuditManager {
     }
 
     /// Log an audit event
+    #[pyo3(signature = (event_type, user_id, action, resource, outcome, metadata=None))]
     pub fn log_audit_event(
         &mut self,
         event_type: PyAuditEventType,
@@ -815,6 +822,7 @@ impl PyAuditManager {
     }
 
     /// Search audit entries
+    #[pyo3(signature = (user_id=None, event_types=None, start_time=None, end_time=None, limit=None))]
     pub fn search_audit_entries(
         &self,
         user_id: Option<String>,
@@ -907,52 +915,52 @@ impl PyAuditManager {
 #[pymethods]
 impl PyAuditEventType {
     #[classmethod]
-    pub fn authentication(_cls: &PyType) -> Self {
+    pub fn authentication(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditEventType::Authentication }
     }
 
     #[classmethod]
-    pub fn authorization(_cls: &PyType) -> Self {
+    pub fn authorization(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditEventType::Authorization }
     }
 
     #[classmethod]
-    pub fn data_access(_cls: &PyType) -> Self {
+    pub fn data_access(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditEventType::DataAccess }
     }
 
     #[classmethod]
-    pub fn data_modification(_cls: &PyType) -> Self {
+    pub fn data_modification(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditEventType::DataModification }
     }
 
     #[classmethod]
-    pub fn system_access(_cls: &PyType) -> Self {
+    pub fn system_access(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditEventType::SystemAccess }
     }
 
     #[classmethod]
-    pub fn configuration_change(_cls: &PyType) -> Self {
+    pub fn configuration_change(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditEventType::ConfigurationChange }
     }
 
     #[classmethod]
-    pub fn security_violation(_cls: &PyType) -> Self {
+    pub fn security_violation(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditEventType::SecurityViolation }
     }
 
     #[classmethod]
-    pub fn privileged_operation(_cls: &PyType) -> Self {
+    pub fn privileged_operation(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditEventType::PrivilegedOperation }
     }
 
     #[classmethod]
-    pub fn data_export(_cls: &PyType) -> Self {
+    pub fn data_export(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditEventType::DataExport }
     }
 
     #[classmethod]
-    pub fn policy_violation(_cls: &PyType) -> Self {
+    pub fn policy_violation(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditEventType::PolicyViolation }
     }
 
@@ -980,22 +988,22 @@ impl PyAuditEventType {
 #[pymethods]
 impl PyAuditOutcome {
     #[classmethod]
-    pub fn success(_cls: &PyType) -> Self {
+    pub fn success(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditOutcome::Success }
     }
 
     #[classmethod]
-    pub fn failure(_cls: &PyType) -> Self {
+    pub fn failure(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditOutcome::Failure }
     }
 
     #[classmethod]
-    pub fn warning(_cls: &PyType) -> Self {
+    pub fn warning(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditOutcome::Warning }
     }
 
     #[classmethod]
-    pub fn blocked(_cls: &PyType) -> Self {
+    pub fn blocked(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreAuditOutcome::Blocked }
     }
 
@@ -1014,22 +1022,22 @@ impl PyAuditOutcome {
 #[pymethods]
 impl PyRiskLevel {
     #[classmethod]
-    pub fn low(_cls: &PyType) -> Self {
+    pub fn low(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreRiskLevel::Low }
     }
 
     #[classmethod]
-    pub fn medium(_cls: &PyType) -> Self {
+    pub fn medium(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreRiskLevel::Medium }
     }
 
     #[classmethod]
-    pub fn high(_cls: &PyType) -> Self {
+    pub fn high(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreRiskLevel::High }
     }
 
     #[classmethod]
-    pub fn critical(_cls: &PyType) -> Self {
+    pub fn critical(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreRiskLevel::Critical }
     }
 
@@ -1046,32 +1054,32 @@ impl PyRiskLevel {
 #[pymethods]
 impl PyDataClassification {
     #[classmethod]
-    pub fn public(_cls: &PyType) -> Self {
+    pub fn public(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreDataClassification::Public }
     }
 
     #[classmethod]
-    pub fn internal(_cls: &PyType) -> Self {
+    pub fn internal(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreDataClassification::Internal }
     }
 
     #[classmethod]
-    pub fn confidential(_cls: &PyType) -> Self {
+    pub fn confidential(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreDataClassification::Confidential }
     }
 
     #[classmethod]
-    pub fn healthcare_data(_cls: &PyType) -> Self {
+    pub fn healthcare_data(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreDataClassification::HealthcareData }
     }
 
     #[classmethod]
-    pub fn financial_data(_cls: &PyType) -> Self {
+    pub fn financial_data(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreDataClassification::FinancialData }
     }
 
     #[classmethod]
-    pub fn personal_data(_cls: &PyType) -> Self {
+    pub fn personal_data(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreDataClassification::PersonalData }
     }
 
@@ -1091,32 +1099,32 @@ impl PyDataClassification {
 #[pymethods]
 impl PyComplianceTag {
     #[classmethod]
-    pub fn sox(_cls: &PyType) -> Self {
+    pub fn sox(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreComplianceTag::SOX }
     }
 
     #[classmethod]
-    pub fn gdpr(_cls: &PyType) -> Self {
+    pub fn gdpr(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreComplianceTag::GDPR }
     }
 
     #[classmethod]
-    pub fn hipaa(_cls: &PyType) -> Self {
+    pub fn hipaa(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreComplianceTag::HIPAA }
     }
 
     #[classmethod]
-    pub fn pci_dss(_cls: &PyType) -> Self {
+    pub fn pci_dss(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreComplianceTag::PciDss }
     }
 
     #[classmethod]
-    pub fn iso27001(_cls: &PyType) -> Self {
+    pub fn iso27001(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreComplianceTag::ISO27001 }
     }
 
     #[classmethod]
-    pub fn nist(_cls: &PyType) -> Self {
+    pub fn nist(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreComplianceTag::NIST }
     }
 
@@ -1336,7 +1344,7 @@ pub struct PyGdprManager {
 }
 
 /// Python wrapper for DataSubject
-#[pyclass(name = "DataSubject")]
+#[pyclass(name = "DataSubject", from_py_object)]
 #[derive(Clone)]
 pub struct PyDataSubject {
     #[allow(dead_code)] // Inner field used by PyO3 for Python integration
@@ -1344,7 +1352,7 @@ pub struct PyDataSubject {
 }
 
 /// Python wrapper for ConsentRecord
-#[pyclass(name = "ConsentRecord")]
+#[pyclass(name = "ConsentRecord", from_py_object)]
 #[derive(Clone)]
 pub struct PyConsentRecord {
     #[allow(dead_code)] // Inner field used by PyO3 for Python integration
@@ -1352,14 +1360,14 @@ pub struct PyConsentRecord {
 }
 
 /// Python wrapper for SubjectRightsRequest
-#[pyclass(name = "SubjectRightsRequest")]
+#[pyclass(name = "SubjectRightsRequest", from_py_object)]
 #[derive(Clone)]
 pub struct PySubjectRightsRequest {
     pub(crate) inner: CoreSubjectRightsRequest,
 }
 
 /// Python wrapper for BreachNotification
-#[pyclass(name = "BreachNotification")]
+#[pyclass(name = "BreachNotification", from_py_object)]
 #[derive(Clone)]
 pub struct PyBreachNotification {
     #[allow(dead_code)] // Inner field used by PyO3 for Python integration
@@ -1367,70 +1375,70 @@ pub struct PyBreachNotification {
 }
 
 /// Python wrapper for GdprComplianceStatus
-#[pyclass(name = "GdprComplianceStatus")]
+#[pyclass(name = "GdprComplianceStatus", from_py_object)]
 #[derive(Clone)]
 pub struct PyGdprComplianceStatus {
     pub(crate) inner: CoreGdprComplianceStatus,
 }
 
 /// Python wrapper for GdprComplianceReport
-#[pyclass(name = "GdprComplianceReport")]
+#[pyclass(name = "GdprComplianceReport", from_py_object)]
 #[derive(Clone)]
 pub struct PyGdprComplianceReport {
     pub(crate) inner: CoreGdprComplianceReport,
 }
 
 /// Python wrapper for PersonalDataType
-#[pyclass(name = "PersonalDataType")]
+#[pyclass(name = "PersonalDataType", from_py_object)]
 #[derive(Clone)]
 pub struct PyPersonalDataType {
     pub(crate) inner: CorePersonalDataType,
 }
 
 /// Python wrapper for LawfulBasisType
-#[pyclass(name = "LawfulBasisType")]
+#[pyclass(name = "LawfulBasisType", from_py_object)]
 #[derive(Clone)]
 pub struct PyLawfulBasisType {
     pub(crate) inner: CoreLawfulBasisType,
 }
 
 /// Python wrapper for ConsentMethod
-#[pyclass(name = "ConsentMethod")]
+#[pyclass(name = "ConsentMethod", from_py_object)]
 #[derive(Clone)]
 pub struct PyConsentMethod {
     pub(crate) inner: CoreConsentMethod,
 }
 
 /// Python wrapper for ConsentStatus
-#[pyclass(name = "ConsentStatus")]
+#[pyclass(name = "ConsentStatus", from_py_object)]
 #[derive(Clone)]
 pub struct PyConsentStatus {
     pub(crate) inner: CoreConsentStatus,
 }
 
 /// Python wrapper for DataSubjectRight
-#[pyclass(name = "DataSubjectRight")]
+#[pyclass(name = "DataSubjectRight", from_py_object)]
 #[derive(Clone)]
 pub struct PyDataSubjectRight {
     pub(crate) inner: CoreDataSubjectRight,
 }
 
 /// Python wrapper for RequestStatus
-#[pyclass(name = "RequestStatus")]
+#[pyclass(name = "RequestStatus", from_py_object)]
 #[derive(Clone)]
 pub struct PyRequestStatus {
     pub(crate) inner: CoreRequestStatus,
 }
 
 /// Python wrapper for BreachType
-#[pyclass(name = "BreachType")]
+#[pyclass(name = "BreachType", from_py_object)]
 #[derive(Clone)]
 pub struct PyBreachType {
     pub(crate) inner: CoreBreachType,
 }
 
 /// Python wrapper for ExportFormat
-#[pyclass(name = "ExportFormat")]
+#[pyclass(name = "ExportFormat", from_py_object)]
 #[derive(Clone)]
 pub struct PyExportFormat {
     pub(crate) inner: CoreExportFormat,
@@ -1454,13 +1462,14 @@ impl PyGdprManager {
 
     /// Create GDPR manager with EU configuration
     #[classmethod]
-    pub fn with_eu_configuration(_cls: &PyType) -> Self {
+    pub fn with_eu_configuration(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreGdprManager::with_eu_configuration(),
         }
     }
 
     /// Register a new data subject
+    #[pyo3(signature = (external_id, email=None, name=None))]
     pub fn register_data_subject(
         &mut self,
         external_id: String,
@@ -1473,6 +1482,7 @@ impl PyGdprManager {
     }
 
     /// Record consent from data subject
+    #[pyo3(signature = (data_subject_id, purpose, consent_text, consent_method, ip_address=None, user_agent=None))]
     pub fn record_consent(
         &mut self,
         data_subject_id: String,
@@ -1620,42 +1630,42 @@ impl PyGdprManager {
 #[pymethods]
 impl PyPersonalDataType {
     #[classmethod]
-    pub fn basic_personal_data(_cls: &PyType) -> Self {
+    pub fn basic_personal_data(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CorePersonalDataType::BasicPersonalData }
     }
 
     #[classmethod]
-    pub fn special_category_data(_cls: &PyType) -> Self {
+    pub fn special_category_data(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CorePersonalDataType::SpecialCategoryData }
     }
 
     #[classmethod]
-    pub fn biometric_data(_cls: &PyType) -> Self {
+    pub fn biometric_data(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CorePersonalDataType::BiometricData }
     }
 
     #[classmethod]
-    pub fn location_data(_cls: &PyType) -> Self {
+    pub fn location_data(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CorePersonalDataType::LocationData }
     }
 
     #[classmethod]
-    pub fn behavioral_data(_cls: &PyType) -> Self {
+    pub fn behavioral_data(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CorePersonalDataType::BehavioralData }
     }
 
     #[classmethod]
-    pub fn communication_data(_cls: &PyType) -> Self {
+    pub fn communication_data(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CorePersonalDataType::CommunicationData }
     }
 
     #[classmethod]
-    pub fn financial_data(_cls: &PyType) -> Self {
+    pub fn financial_data(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CorePersonalDataType::FinancialData }
     }
 
     #[classmethod]
-    pub fn identification_data(_cls: &PyType) -> Self {
+    pub fn identification_data(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CorePersonalDataType::IdentificationData }
     }
 
@@ -1678,32 +1688,32 @@ impl PyPersonalDataType {
 #[pymethods]
 impl PyLawfulBasisType {
     #[classmethod]
-    pub fn consent(_cls: &PyType) -> Self {
+    pub fn consent(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreLawfulBasisType::Consent }
     }
 
     #[classmethod]
-    pub fn contract(_cls: &PyType) -> Self {
+    pub fn contract(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreLawfulBasisType::Contract }
     }
 
     #[classmethod]
-    pub fn legal_obligation(_cls: &PyType) -> Self {
+    pub fn legal_obligation(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreLawfulBasisType::LegalObligation }
     }
 
     #[classmethod]
-    pub fn vital_interests(_cls: &PyType) -> Self {
+    pub fn vital_interests(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreLawfulBasisType::VitalInterests }
     }
 
     #[classmethod]
-    pub fn public_task(_cls: &PyType) -> Self {
+    pub fn public_task(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreLawfulBasisType::PublicTask }
     }
 
     #[classmethod]
-    pub fn legitimate_interests(_cls: &PyType) -> Self {
+    pub fn legitimate_interests(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreLawfulBasisType::LegitimateInterests }
     }
 
@@ -1722,22 +1732,22 @@ impl PyLawfulBasisType {
 #[pymethods]
 impl PyConsentMethod {
     #[classmethod]
-    pub fn web_form(_cls: &PyType) -> Self {
+    pub fn web_form(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreConsentMethod::WebForm }
     }
 
     #[classmethod]
-    pub fn email(_cls: &PyType) -> Self {
+    pub fn email(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreConsentMethod::Email }
     }
 
     #[classmethod]
-    pub fn physical_document(_cls: &PyType) -> Self {
+    pub fn physical_document(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreConsentMethod::PhysicalDocument }
     }
 
     #[classmethod]
-    pub fn api_call(_cls: &PyType) -> Self {
+    pub fn api_call(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreConsentMethod::APICall }
     }
 
@@ -1756,22 +1766,22 @@ impl PyConsentMethod {
 #[pymethods]
 impl PyConsentStatus {
     #[classmethod]
-    pub fn given(_cls: &PyType) -> Self {
+    pub fn given(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreConsentStatus::Given }
     }
 
     #[classmethod]
-    pub fn withdrawn(_cls: &PyType) -> Self {
+    pub fn withdrawn(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreConsentStatus::Withdrawn }
     }
 
     #[classmethod]
-    pub fn expired(_cls: &PyType) -> Self {
+    pub fn expired(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreConsentStatus::Expired }
     }
 
     #[classmethod]
-    pub fn refused(_cls: &PyType) -> Self {
+    pub fn refused(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreConsentStatus::Refused }
     }
 
@@ -1789,32 +1799,32 @@ impl PyConsentStatus {
 #[pymethods]
 impl PyDataSubjectRight {
     #[classmethod]
-    pub fn right_to_information(_cls: &PyType) -> Self {
+    pub fn right_to_information(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreDataSubjectRight::RightToInformation }
     }
 
     #[classmethod]
-    pub fn right_of_access(_cls: &PyType) -> Self {
+    pub fn right_of_access(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreDataSubjectRight::RightOfAccess }
     }
 
     #[classmethod]
-    pub fn right_to_rectification(_cls: &PyType) -> Self {
+    pub fn right_to_rectification(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreDataSubjectRight::RightToRectification }
     }
 
     #[classmethod]
-    pub fn right_to_erasure(_cls: &PyType) -> Self {
+    pub fn right_to_erasure(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreDataSubjectRight::RightToErasure }
     }
 
     #[classmethod]
-    pub fn right_to_data_portability(_cls: &PyType) -> Self {
+    pub fn right_to_data_portability(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreDataSubjectRight::RightToDataPortability }
     }
 
     #[classmethod]
-    pub fn right_to_object(_cls: &PyType) -> Self {
+    pub fn right_to_object(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreDataSubjectRight::RightToObject }
     }
 
@@ -1835,17 +1845,17 @@ impl PyDataSubjectRight {
 #[pymethods]
 impl PyBreachType {
     #[classmethod]
-    pub fn confidentiality_breach(_cls: &PyType) -> Self {
+    pub fn confidentiality_breach(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreBreachType::ConfidentialityBreach }
     }
 
     #[classmethod]
-    pub fn integrity_breach(_cls: &PyType) -> Self {
+    pub fn integrity_breach(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreBreachType::IntegrityBreach }
     }
 
     #[classmethod]
-    pub fn availability_breach(_cls: &PyType) -> Self {
+    pub fn availability_breach(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreBreachType::AvailabilityBreach }
     }
 
@@ -1862,22 +1872,22 @@ impl PyBreachType {
 #[pymethods]
 impl PyExportFormat {
     #[classmethod]
-    pub fn json(_cls: &PyType) -> Self {
+    pub fn json(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreExportFormat::Json }
     }
 
     #[classmethod]
-    pub fn xml(_cls: &PyType) -> Self {
+    pub fn xml(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreExportFormat::Xml }
     }
 
     #[classmethod]
-    pub fn csv(_cls: &PyType) -> Self {
+    pub fn csv(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreExportFormat::Csv }
     }
 
     #[classmethod]
-    pub fn pdf(_cls: &PyType) -> Self {
+    pub fn pdf(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreExportFormat::Pdf }
     }
 
@@ -1939,22 +1949,22 @@ impl PySubjectRightsRequest {
 #[pymethods]
 impl PyRequestStatus {
     #[classmethod]
-    pub fn received(_cls: &PyType) -> Self {
+    pub fn received(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreRequestStatus::Received }
     }
 
     #[classmethod]
-    pub fn in_progress(_cls: &PyType) -> Self {
+    pub fn in_progress(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreRequestStatus::InProgress }
     }
 
     #[classmethod]
-    pub fn completed(_cls: &PyType) -> Self {
+    pub fn completed(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreRequestStatus::Completed }
     }
 
     #[classmethod]
-    pub fn rejected(_cls: &PyType) -> Self {
+    pub fn rejected(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreRequestStatus::Rejected }
     }
 
@@ -2109,35 +2119,35 @@ pub struct PyEventSigner {
 }
 
 /// Python wrapper for SigningKeyManager
-#[pyclass(name = "SigningKeyManager")]
+#[pyclass(name = "SigningKeyManager", from_py_object)]
 #[derive(Clone)]
 pub struct PySigningKeyManager {
     pub(crate) inner: CoreSigningKeyManager,
 }
 
 /// Python wrapper for SigningKey
-#[pyclass(name = "SigningKey")]
+#[pyclass(name = "SigningKey", from_py_object)]
 #[derive(Clone)]
 pub struct PySigningKey {
     pub(crate) inner: CoreSigningKey,
 }
 
 /// Python wrapper for SignatureAlgorithm
-#[pyclass(name = "SignatureAlgorithm")]
+#[pyclass(name = "SignatureAlgorithm", from_py_object)]
 #[derive(Clone)]
 pub struct PySignatureAlgorithm {
     pub(crate) inner: CoreSignatureAlgorithm,
 }
 
 /// Python wrapper for EventSignature
-#[pyclass(name = "EventSignature")]
+#[pyclass(name = "EventSignature", from_py_object)]
 #[derive(Clone)]
 pub struct PyEventSignature {
     pub(crate) inner: CoreEventSignature,
 }
 
 /// Python wrapper for SignedEvent
-#[pyclass(name = "SignedEvent")]
+#[pyclass(name = "SignedEvent", from_py_object)]
 #[derive(Clone)]
 pub struct PySignedEvent {
     pub(crate) inner: CoreSignedEvent,
@@ -2147,7 +2157,7 @@ pub struct PySignedEvent {
 impl PyEventSigner {
     /// Create new signer with key manager
     #[classmethod]
-    pub fn new(_cls: &PyType, key_manager: PySigningKeyManager) -> Self {
+    pub fn new(_cls: &Bound<'_, PyType>, key_manager: PySigningKeyManager) -> Self {
         Self {
             inner: CoreEventSigner::new(key_manager.inner),
         }
@@ -2155,7 +2165,7 @@ impl PyEventSigner {
 
     /// Create signer with a single key
     #[classmethod]
-    pub fn with_key(_cls: &PyType, key_id: String, key_data: Vec<u8>) -> PyResult<Self> {
+    pub fn with_key(_cls: &Bound<'_, PyType>, key_id: String, key_data: Vec<u8>) -> PyResult<Self> {
         CoreEventSigner::with_key(key_id, key_data)
             .map(|inner| Self { inner })
             .map_err(map_rust_error_to_python)
@@ -2218,7 +2228,7 @@ impl PySigningKeyManager {
 
     /// Generate new signing key
     #[classmethod]
-    pub fn generate_key(_cls: &PyType, id: String, algorithm: PySignatureAlgorithm) -> PyResult<PySigningKey> {
+    pub fn generate_key(_cls: &Bound<'_, PyType>, id: String, algorithm: PySignatureAlgorithm) -> PyResult<PySigningKey> {
         CoreSigningKeyManager::generate_key(id, algorithm.inner)
             .map(|key| PySigningKey { inner: key })
             .map_err(map_rust_error_to_python)
@@ -2227,7 +2237,7 @@ impl PySigningKeyManager {
     /// Derive key from password
     #[classmethod]
     pub fn derive_key_from_password(
-        _cls: &PyType,
+        _cls: &Bound<'_, PyType>,
         id: String,
         password: String,
         salt: Vec<u8>,
@@ -2261,14 +2271,14 @@ impl PySigningKeyManager {
 #[pymethods]
 impl PySignatureAlgorithm {
     #[classmethod]
-    pub fn hmac_sha256(_cls: &PyType) -> Self {
+    pub fn hmac_sha256(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreSignatureAlgorithm::HmacSha256,
         }
     }
 
     #[classmethod]
-    pub fn hmac_sha512(_cls: &PyType) -> Self {
+    pub fn hmac_sha512(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreSignatureAlgorithm::HmacSha512,
         }
@@ -2348,7 +2358,7 @@ impl PyEventSignature {
 
     /// Deserialize from base64
     #[classmethod]
-    pub fn from_base64(_cls: &PyType, data: String) -> PyResult<Self> {
+    pub fn from_base64(_cls: &Bound<'_, PyType>, data: String) -> PyResult<Self> {
         CoreEventSignature::from_base64(&data)
             .map(|sig| Self { inner: sig })
             .map_err(map_rust_error_to_python)
@@ -2378,7 +2388,7 @@ impl PySignedEvent {
 
     /// Deserialize from base64
     #[classmethod]
-    pub fn from_base64(_cls: &PyType, data: String) -> PyResult<Self> {
+    pub fn from_base64(_cls: &Bound<'_, PyType>, data: String) -> PyResult<Self> {
         CoreSignedEvent::from_base64(&data)
             .map(|signed| Self { inner: signed })
             .map_err(map_rust_error_to_python)
@@ -2396,14 +2406,14 @@ pub struct PyRetentionPolicyManager {
 }
 
 /// Python wrapper for RetentionPolicy
-#[pyclass(name = "RetentionPolicy")]
+#[pyclass(name = "RetentionPolicy", from_py_object)]
 #[derive(Clone)]
 pub struct PyRetentionPolicy {
     pub(crate) inner: CoreRetentionPolicy,
 }
 
 /// Python wrapper for RetentionPeriod
-#[pyclass(name = "RetentionPeriod")]
+#[pyclass(name = "RetentionPeriod", from_py_object)]
 #[derive(Clone)]
 pub struct PyRetentionPeriod {
     #[allow(dead_code)] // Inner field used by PyO3 for Python integration
@@ -2411,21 +2421,21 @@ pub struct PyRetentionPeriod {
 }
 
 /// Python wrapper for DeletionMethod
-#[pyclass(name = "DeletionMethod")]
+#[pyclass(name = "DeletionMethod", from_py_object)]
 #[derive(Clone)]
 pub struct PyDeletionMethod {
     pub(crate) inner: CoreDeletionMethod,
 }
 
 /// Python wrapper for DataCategory
-#[pyclass(name = "DataCategory")]
+#[pyclass(name = "DataCategory", from_py_object)]
 #[derive(Clone)]
 pub struct PyDataCategory {
     pub(crate) inner: CoreDataCategory,
 }
 
 /// Python wrapper for RetentionEnforcementResult
-#[pyclass(name = "RetentionEnforcementResult")]
+#[pyclass(name = "RetentionEnforcementResult", from_py_object)]
 #[derive(Clone)]
 pub struct PyRetentionEnforcementResult {
     #[allow(dead_code)] // Inner field used by PyO3 for Python integration
@@ -2433,14 +2443,14 @@ pub struct PyRetentionEnforcementResult {
 }
 
 /// Python wrapper for LegalHold
-#[pyclass(name = "LegalHold")]
+#[pyclass(name = "LegalHold", from_py_object)]
 #[derive(Clone)]
 pub struct PyLegalHold {
     pub(crate) inner: CoreLegalHold,
 }
 
 /// Python wrapper for EventDataClassification
-#[pyclass(name = "EventDataClassification")]
+#[pyclass(name = "EventDataClassification", from_py_object)]
 #[derive(Clone)]
 pub struct PyEventDataClassification {
     pub(crate) inner: CoreEventDataClassification,
@@ -2499,7 +2509,7 @@ impl PyRetentionPolicyManager {
 impl PyRetentionPolicy {
     /// Create GDPR default policy
     #[classmethod]
-    pub fn gdpr_default(_cls: &PyType) -> Self {
+    pub fn gdpr_default(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreRetentionPolicy::gdpr_default(),
         }
@@ -2507,7 +2517,7 @@ impl PyRetentionPolicy {
 
     /// Create financial data policy
     #[classmethod]
-    pub fn financial_data_policy(_cls: &PyType) -> Self {
+    pub fn financial_data_policy(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreRetentionPolicy::financial_data_policy(),
         }
@@ -2515,7 +2525,7 @@ impl PyRetentionPolicy {
 
     /// Create health data policy
     #[classmethod]
-    pub fn health_data_policy(_cls: &PyType) -> Self {
+    pub fn health_data_policy(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreRetentionPolicy::health_data_policy(),
         }
@@ -2523,7 +2533,7 @@ impl PyRetentionPolicy {
 
     /// Create marketing data policy
     #[classmethod]
-    pub fn marketing_data_policy(_cls: &PyType) -> Self {
+    pub fn marketing_data_policy(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreRetentionPolicy::marketing_data_policy(),
         }
@@ -2565,35 +2575,35 @@ impl PyRetentionPolicy {
 #[pymethods]
 impl PyDeletionMethod {
     #[classmethod]
-    pub fn soft_delete(_cls: &PyType) -> Self {
+    pub fn soft_delete(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreDeletionMethod::SoftDelete,
         }
     }
 
     #[classmethod]
-    pub fn hard_delete(_cls: &PyType) -> Self {
+    pub fn hard_delete(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreDeletionMethod::HardDelete,
         }
     }
 
     #[classmethod]
-    pub fn anonymize(_cls: &PyType) -> Self {
+    pub fn anonymize(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreDeletionMethod::Anonymize,
         }
     }
 
     #[classmethod]
-    pub fn archive(_cls: &PyType) -> Self {
+    pub fn archive(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreDeletionMethod::Archive,
         }
     }
 
     #[classmethod]
-    pub fn encrypt(_cls: &PyType) -> Self {
+    pub fn encrypt(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreDeletionMethod::Encrypt,
         }
@@ -2613,35 +2623,35 @@ impl PyDeletionMethod {
 #[pymethods]
 impl PyDataCategory {
     #[classmethod]
-    pub fn personal_data(_cls: &PyType) -> Self {
+    pub fn personal_data(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreDataCategory::PersonalData,
         }
     }
 
     #[classmethod]
-    pub fn sensitive_personal_data(_cls: &PyType) -> Self {
+    pub fn sensitive_personal_data(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreDataCategory::SensitivePersonalData,
         }
     }
 
     #[classmethod]
-    pub fn financial_data(_cls: &PyType) -> Self {
+    pub fn financial_data(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreDataCategory::FinancialData,
         }
     }
 
     #[classmethod]
-    pub fn health_data(_cls: &PyType) -> Self {
+    pub fn health_data(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreDataCategory::HealthData,
         }
     }
 
     #[classmethod]
-    pub fn operational_data(_cls: &PyType) -> Self {
+    pub fn operational_data(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreDataCategory::OperationalData,
         }
@@ -2670,7 +2680,7 @@ impl PyLegalHold {
     /// Create new legal hold
     #[classmethod]
     pub fn new(
-        _cls: &PyType,
+        _cls: &Bound<'_, PyType>,
         id: String,
         reason: String,
         authority: String,
@@ -2756,28 +2766,28 @@ pub struct PyVulnerabilityScanner {
 }
 
 /// Python wrapper for VulnerabilityScanResult
-#[pyclass(name = "VulnerabilityScanResult")]
+#[pyclass(name = "VulnerabilityScanResult", from_py_object)]
 #[derive(Clone)]
 pub struct PyVulnerabilityScanResult {
     pub(crate) inner: CoreVulnerabilityScanResult,
 }
 
 /// Python wrapper for VulnerabilityFinding
-#[pyclass(name = "VulnerabilityFinding")]
+#[pyclass(name = "VulnerabilityFinding", from_py_object)]
 #[derive(Clone)]
 pub struct PyVulnerabilityFinding {
     pub(crate) inner: CoreVulnerabilityFinding,
 }
 
 /// Python wrapper for VulnerabilityCategory
-#[pyclass(name = "VulnerabilityCategory")]
+#[pyclass(name = "VulnerabilityCategory", from_py_object)]
 #[derive(Clone)]
 pub struct PyVulnerabilityCategory {
     pub(crate) inner: CoreVulnerabilityCategory,
 }
 
 /// Python wrapper for VulnerabilitySeverity
-#[pyclass(name = "VulnerabilitySeverity")]
+#[pyclass(name = "VulnerabilitySeverity", from_py_object)]
 #[derive(Clone)]
 pub struct PyVulnerabilitySeverity {
     pub(crate) inner: CoreVulnerabilitySeverity,
@@ -2790,7 +2800,7 @@ pub struct PyPenetrationTestFramework {
 }
 
 /// Python wrapper for PenetrationTest
-#[pyclass(name = "PenetrationTest")]
+#[pyclass(name = "PenetrationTest", from_py_object)]
 #[derive(Clone)]
 pub struct PyPenetrationTest {
     pub(crate) inner: CorePenetrationTest,
@@ -2938,28 +2948,28 @@ impl PyVulnerabilityFinding {
 #[pymethods]
 impl PyVulnerabilityCategory {
     #[classmethod]
-    pub fn data_leakage(_cls: &PyType) -> Self {
+    pub fn data_leakage(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreVulnerabilityCategory::DataLeakage,
         }
     }
 
     #[classmethod]
-    pub fn injection_attack(_cls: &PyType) -> Self {
+    pub fn injection_attack(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreVulnerabilityCategory::InjectionAttack,
         }
     }
 
     #[classmethod]
-    pub fn access_control(_cls: &PyType) -> Self {
+    pub fn access_control(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreVulnerabilityCategory::AccessControl,
         }
     }
 
     #[classmethod]
-    pub fn authentication(_cls: &PyType) -> Self {
+    pub fn authentication(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreVulnerabilityCategory::Authentication,
         }
@@ -2989,35 +2999,35 @@ impl PyVulnerabilityCategory {
 #[pymethods]
 impl PyVulnerabilitySeverity {
     #[classmethod]
-    pub fn critical(_cls: &PyType) -> Self {
+    pub fn critical(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreVulnerabilitySeverity::Critical,
         }
     }
 
     #[classmethod]
-    pub fn high(_cls: &PyType) -> Self {
+    pub fn high(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreVulnerabilitySeverity::High,
         }
     }
 
     #[classmethod]
-    pub fn medium(_cls: &PyType) -> Self {
+    pub fn medium(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreVulnerabilitySeverity::Medium,
         }
     }
 
     #[classmethod]
-    pub fn low(_cls: &PyType) -> Self {
+    pub fn low(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreVulnerabilitySeverity::Low,
         }
     }
 
     #[classmethod]
-    pub fn info(_cls: &PyType) -> Self {
+    pub fn info(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreVulnerabilitySeverity::Info,
         }

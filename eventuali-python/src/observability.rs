@@ -18,7 +18,7 @@ use eventuali_core::observability::{
 };
 use std::sync::Arc;
 
-#[pyclass(name = "ObservabilityConfig")]
+#[pyclass(name = "ObservabilityConfig", from_py_object)]
 #[derive(Clone)]
 pub struct PyObservabilityConfig {
     inner: ObservabilityConfig,
@@ -101,7 +101,7 @@ impl PyObservabilityConfig {
     }
 }
 
-#[pyclass(name = "CorrelationId")]
+#[pyclass(name = "CorrelationId", from_py_object)]
 #[derive(Clone)]
 pub struct PyCorrelationId {
     inner: CorrelationId,
@@ -110,6 +110,7 @@ pub struct PyCorrelationId {
 #[pymethods]
 impl PyCorrelationId {
     #[new]
+    #[pyo3(signature = (id=None))]
     pub fn new(id: Option<String>) -> Self {
         let inner = if let Some(id) = id {
             CorrelationId::new(id)
@@ -132,7 +133,7 @@ impl PyCorrelationId {
     }
 }
 
-#[pyclass(name = "TraceContext")]
+#[pyclass(name = "TraceContext", from_py_object)]
 #[derive(Clone)]
 pub struct PyTraceContext {
     inner: TraceContext,
@@ -166,6 +167,7 @@ impl PyTraceContext {
         self.inner.add_attribute(&key, &value);
     }
 
+    #[pyo3(signature = (name, attributes=None))]
     pub fn add_event(&self, name: String, attributes: Option<HashMap<String, String>>) {
         let attrs = attributes.unwrap_or_default();
         self.inner.add_event(&name, attrs);
@@ -181,8 +183,8 @@ impl PyTraceContext {
     }
 }
 
-#[pyclass(name = "LogLevel")]
-#[derive(Clone, Copy)]
+#[pyclass(name = "LogLevel", from_py_object, eq, eq_int)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum PyLogLevel {
     Error,
     Warn,
@@ -203,7 +205,7 @@ impl From<PyLogLevel> for LogLevel {
     }
 }
 
-#[pyclass(name = "PerformanceMetrics")]
+#[pyclass(name = "PerformanceMetrics", from_py_object)]
 #[derive(Clone)]
 pub struct PyPerformanceMetrics {
     inner: PerformanceMetrics,
@@ -289,6 +291,7 @@ impl PyObservabilityService {
         self.inner.log_event(level.into(), &message, &trace_context.inner);
     }
 
+    #[pyo3(signature = (name, value, labels=None))]
     pub fn record_metric(&self, name: String, value: f64, labels: Option<HashMap<String, String>>) {
         let labels = MetricLabels {
             labels: labels.unwrap_or_default(),
@@ -305,6 +308,7 @@ impl PyObservabilityService {
     }
 
     // Profiling methods
+    #[pyo3(signature = (profile_type, metadata=None))]
     pub fn start_profiling(&self, profile_type: PyProfileType, metadata: Option<HashMap<String, String>>) -> PyResult<String> {
         let metadata = metadata.unwrap_or_default();
         self.runtime.block_on(async {
@@ -320,6 +324,7 @@ impl PyObservabilityService {
         Ok(PyProfileEntry { inner: entry })
     }
 
+    #[pyo3(signature = (profile_type, start_time=None, end_time=None))]
     pub fn generate_flame_graph(&self, profile_type: PyProfileType, start_time: Option<u64>, end_time: Option<u64>) -> PyResult<PyFlameGraph> {
         let time_range = if let (Some(start), Some(end)) = (start_time, end_time) {
             use std::time::{UNIX_EPOCH, Duration};
@@ -419,7 +424,8 @@ impl PyOperationTimer {
         slf
     }
 
-    pub fn __exit__(&self, _exc_type: Option<PyObject>, _exc_val: Option<PyObject>, _exc_tb: Option<PyObject>) {
+    #[pyo3(signature = (_exc_type=None, _exc_val=None, _exc_tb=None))]
+    pub fn __exit__(&self, _exc_type: Option<Py<PyAny>>, _exc_val: Option<Py<PyAny>>, _exc_tb: Option<Py<PyAny>>) {
         let duration = self.start_time.elapsed();
         
         // Log the timing using basic println for now
@@ -433,8 +439,8 @@ impl PyOperationTimer {
 
 // Health monitoring classes
 
-#[pyclass(name = "HealthStatus")]
-#[derive(Clone, Copy, Debug)]
+#[pyclass(name = "HealthStatus", from_py_object, eq, eq_int)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PyHealthStatus {
     Healthy,
     Degraded,
@@ -479,7 +485,7 @@ impl PyHealthStatus {
     }
 }
 
-#[pyclass(name = "HealthCheckResult")]
+#[pyclass(name = "HealthCheckResult", from_py_object)]
 #[derive(Clone)]
 pub struct PyHealthCheckResult {
     inner: HealthCheckResult,
@@ -537,7 +543,7 @@ impl PyHealthCheckResult {
     }
 }
 
-#[pyclass(name = "SystemMetrics")]
+#[pyclass(name = "SystemMetrics", from_py_object)]
 #[derive(Clone)]
 pub struct PySystemMetrics {
     inner: SystemMetrics,
@@ -608,7 +614,7 @@ impl PySystemMetrics {
     }
 }
 
-#[pyclass(name = "HealthReport")]
+#[pyclass(name = "HealthReport", from_py_object)]
 #[derive(Clone)]
 pub struct PyHealthReport {
     inner: HealthReport,
@@ -665,7 +671,7 @@ impl PyHealthReport {
     }
 }
 
-#[pyclass(name = "HealthConfig")]
+#[pyclass(name = "HealthConfig", from_py_object)]
 #[derive(Clone)]
 pub struct PyHealthConfig {
     inner: HealthConfig,
@@ -821,6 +827,7 @@ pub struct PyHealthHttpServer {
 #[pymethods]
 impl PyHealthHttpServer {
     #[new]
+    #[pyo3(signature = (health_config, port=None, bind_address=None))]
     pub fn new(health_config: PyHealthConfig, port: Option<u16>, bind_address: Option<String>) -> PyResult<Self> {
         let runtime = Runtime::new()
             .map_err(|e| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!("Failed to create runtime: {e}")))?;
@@ -957,8 +964,8 @@ impl PyHealthHttpServer {
 
 // Profiling Classes
 
-#[pyclass(name = "ProfileType")]
-#[derive(Clone, Copy, Debug)]
+#[pyclass(name = "ProfileType", from_py_object, eq, eq_int)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PyProfileType {
     Cpu,
     Memory,
@@ -998,7 +1005,7 @@ impl PyProfileType {
     }
 }
 
-#[pyclass(name = "ProfilingConfig")]
+#[pyclass(name = "ProfilingConfig", from_py_object)]
 #[derive(Clone)]
 pub struct PyProfilingConfig {
     inner: ProfilingConfig,
@@ -1062,7 +1069,7 @@ impl PyProfilingConfig {
     }
 }
 
-#[pyclass(name = "MemoryInfo")]
+#[pyclass(name = "MemoryInfo", from_py_object)]
 #[derive(Clone)]
 pub struct PyMemoryInfo {
     inner: MemoryInfo,
@@ -1103,7 +1110,7 @@ impl PyMemoryInfo {
     }
 }
 
-#[pyclass(name = "IoInfo")]
+#[pyclass(name = "IoInfo", from_py_object)]
 #[derive(Clone)]
 pub struct PyIoInfo {
     inner: IoInfo,
@@ -1144,7 +1151,7 @@ impl PyIoInfo {
     }
 }
 
-#[pyclass(name = "ProfileEntry")]
+#[pyclass(name = "ProfileEntry", from_py_object)]
 #[derive(Clone)]
 pub struct PyProfileEntry {
     inner: ProfileEntry,
@@ -1193,8 +1200,8 @@ impl PyProfileEntry {
     }
 }
 
-#[pyclass(name = "RegressionSeverity")]
-#[derive(Clone, Copy, Debug)]
+#[pyclass(name = "RegressionSeverity", from_py_object, eq, eq_int)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PyRegressionSeverity {
     Low,
     Medium,
@@ -1220,7 +1227,7 @@ impl PyRegressionSeverity {
     }
 }
 
-#[pyclass(name = "PerformanceSnapshot")]
+#[pyclass(name = "PerformanceSnapshot", from_py_object)]
 #[derive(Clone)]
 pub struct PyPerformanceSnapshot {
     inner: PerformanceSnapshot,
@@ -1266,7 +1273,7 @@ impl PyPerformanceSnapshot {
     }
 }
 
-#[pyclass(name = "RegressionDetection")]
+#[pyclass(name = "RegressionDetection", from_py_object)]
 #[derive(Clone)]
 pub struct PyRegressionDetection {
     inner: RegressionDetection,
@@ -1315,7 +1322,7 @@ impl PyRegressionDetection {
     }
 }
 
-#[pyclass(name = "FlameGraphNode")]
+#[pyclass(name = "FlameGraphNode", from_py_object)]
 #[derive(Clone)]
 pub struct PyFlameGraphNode {
     inner: FlameGraphNode,
@@ -1361,7 +1368,7 @@ impl PyFlameGraphNode {
     }
 }
 
-#[pyclass(name = "FlameGraph")]
+#[pyclass(name = "FlameGraph", from_py_object)]
 #[derive(Clone)]
 pub struct PyFlameGraph {
     inner: FlameGraph,
@@ -1400,8 +1407,8 @@ impl PyFlameGraph {
     }
 }
 
-#[pyclass(name = "BottleneckType")]
-#[derive(Clone, Copy, Debug)]
+#[pyclass(name = "BottleneckType", from_py_object, eq, eq_int)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PyBottleneckType {
     Cpu,
     Memory,
@@ -1433,7 +1440,7 @@ impl PyBottleneckType {
     }
 }
 
-#[pyclass(name = "Bottleneck")]
+#[pyclass(name = "Bottleneck", from_py_object)]
 #[derive(Clone)]
 pub struct PyBottleneck {
     inner: Bottleneck,
@@ -1482,7 +1489,7 @@ impl PyBottleneck {
     }
 }
 
-#[pyclass(name = "OptimizationSuggestion")]
+#[pyclass(name = "OptimizationSuggestion", from_py_object)]
 #[derive(Clone)]
 pub struct PyOptimizationSuggestion {
     inner: OptimizationSuggestion,
@@ -1526,7 +1533,7 @@ impl PyOptimizationSuggestion {
     }
 }
 
-#[pyclass(name = "BottleneckAnalysis")]
+#[pyclass(name = "BottleneckAnalysis", from_py_object)]
 #[derive(Clone)]
 pub struct PyBottleneckAnalysis {
     inner: BottleneckAnalysis,
@@ -1564,7 +1571,7 @@ impl PyBottleneckAnalysis {
     }
 }
 
-pub fn register_observability_classes(_py: Python, m: &PyModule) -> PyResult<()> {
+pub fn register_observability_classes(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyObservabilityConfig>()?;
     m.add_class::<PyObservabilityService>()?;
     m.add_class::<PyCorrelationId>()?;

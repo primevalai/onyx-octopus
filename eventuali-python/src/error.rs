@@ -64,7 +64,7 @@ pub fn map_rust_error_to_python(error: CoreError) -> PyErr {
     }
 }
 
-pub fn register_exceptions(_py: Python, _m: &PyModule) -> PyResult<()> {
+pub fn register_exceptions(_py: Python, _m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Simplified - just use built-in exceptions for now
     Ok(())
 }

@@ -19,8 +19,8 @@ By the end of this guide, you'll understand:
 # Install UV (modern Python package manager)
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Verify Python 3.8+ is available
-python --version  # Should be 3.8 or higher
+# Verify Python 3.9+ is available
+python --version  # Should be 3.9 or higher
 ```
 
 ## 🚀 Installation

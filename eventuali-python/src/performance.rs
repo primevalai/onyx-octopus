@@ -16,7 +16,7 @@ use eventuali_core::event::Event;
 use std::sync::Arc;
 
 /// Python wrapper for PoolConfig
-#[pyclass(name = "PoolConfig")]
+#[pyclass(name = "PoolConfig", from_py_object)]
 #[derive(Clone)]
 pub struct PyPoolConfig {
     pub inner: PoolConfig,
@@ -170,7 +170,7 @@ impl PyPoolConfig {
 }
 
 /// Python wrapper for PoolStats
-#[pyclass(name = "PoolStats")]
+#[pyclass(name = "PoolStats", from_py_object)]
 #[derive(Clone)]
 pub struct PyPoolStats {
     pub inner: PoolStats,
@@ -299,10 +299,10 @@ impl PyConnectionPool {
         }
     }
 
-    pub fn get_stats<'py>(&self, py: Python<'py>) -> PyResult<&'py PyAny> {
+    pub fn get_stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         if let Some(ref pool) = self.inner {
             let pool_clone = pool.clone();
-            pyo3_asyncio::tokio::future_into_py(py, async move {
+            pyo3_async_runtimes::tokio::future_into_py(py, async move {
                 Ok(PyPoolStats { inner: pool_clone.get_stats().await })
             })
         } else {
@@ -342,10 +342,10 @@ pub fn benchmark_connection_pool<'py>(
     config: Option<PyPoolConfig>,
     num_operations: usize,
     concurrency: usize,
-) -> PyResult<&'py PyAny> {
+) -> PyResult<Bound<'py, PyAny>> {
     let config = config.map(|c| c.inner).unwrap_or_default();
     
-    pyo3_asyncio::tokio::future_into_py(py, async move {
+    pyo3_async_runtimes::tokio::future_into_py(py, async move {
         match benchmark_pool_performance(database_path, config, num_operations, concurrency).await {
             Ok(result) => Ok(result),
             Err(e) => Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!("{e}")))
@@ -360,10 +360,10 @@ pub fn compare_pool_configurations<'py>(
     database_path: String,
     configs: Vec<PyPoolConfig>,
     num_operations: usize,
-) -> PyResult<&'py PyAny> {
+) -> PyResult<Bound<'py, PyAny>> {
     let configs: Vec<PoolConfig> = configs.into_iter().map(|c| c.inner).collect();
     
-    pyo3_asyncio::tokio::future_into_py(py, async move {
+    pyo3_async_runtimes::tokio::future_into_py(py, async move {
         let mut results = Vec::new();
         
         for config in configs {
@@ -451,7 +451,7 @@ async fn benchmark_pool_performance(
 }
 
 /// Python wrapper for BatchConfig
-#[pyclass(name = "BatchConfig")]
+#[pyclass(name = "BatchConfig", from_py_object)]
 #[derive(Clone)]
 pub struct PyBatchConfig {
     pub inner: BatchConfig,
@@ -578,7 +578,7 @@ impl PyBatchConfig {
 }
 
 /// Python wrapper for BatchStats
-#[pyclass(name = "BatchStats")]
+#[pyclass(name = "BatchStats", from_py_object)]
 #[derive(Clone)]
 pub struct PyBatchStats {
     pub inner: BatchStats,
@@ -678,10 +678,10 @@ pub fn benchmark_batch_processing<'py>(
     config: Option<PyBatchConfig>,
     num_events: usize,
     concurrency: usize,
-) -> PyResult<&'py PyAny> {
+) -> PyResult<Bound<'py, PyAny>> {
     let batch_config = config.map(|c| c.inner).unwrap_or_default();
     
-    pyo3_asyncio::tokio::future_into_py(py, async move {
+    pyo3_async_runtimes::tokio::future_into_py(py, async move {
         match benchmark_batch_performance(database_path, batch_config, num_events, concurrency).await {
             Ok(result) => Ok(result),
             Err(e) => Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!("{e}")))
@@ -699,11 +699,11 @@ pub fn benchmark_integrated_performance<'py>(
     batch_config: Option<PyBatchConfig>,
     num_events: usize,
     concurrency: usize,
-) -> PyResult<&'py PyAny> {
+) -> PyResult<Bound<'py, PyAny>> {
     let pool_config = pool_config.map(|c| c.inner).unwrap_or_default();
     let batch_config = batch_config.map(|c| c.inner).unwrap_or_default();
     
-    pyo3_asyncio::tokio::future_into_py(py, async move {
+    pyo3_async_runtimes::tokio::future_into_py(py, async move {
         match benchmark_integrated_batch_and_pool(database_path, pool_config, batch_config, num_events, concurrency).await {
             Ok(result) => Ok(result),
             Err(e) => Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!("{e}")))
@@ -927,7 +927,7 @@ async fn benchmark_integrated_batch_and_pool(
 // ============================================================================
 
 /// Python wrapper for WalSynchronousMode
-#[pyclass(name = "WalSynchronousMode")]
+#[pyclass(name = "WalSynchronousMode", from_py_object)]
 #[derive(Clone)]
 pub struct PyWalSynchronousMode {
     pub inner: WalSynchronousMode,
@@ -950,7 +950,7 @@ impl PyWalSynchronousMode {
 }
 
 /// Python wrapper for WalJournalMode
-#[pyclass(name = "WalJournalMode")]
+#[pyclass(name = "WalJournalMode", from_py_object)]
 #[derive(Clone)]
 pub struct PyWalJournalMode {
     pub inner: WalJournalMode,
@@ -977,7 +977,7 @@ impl PyWalJournalMode {
 }
 
 /// Python wrapper for TempStoreMode
-#[pyclass(name = "TempStoreMode")]
+#[pyclass(name = "TempStoreMode", from_py_object)]
 #[derive(Clone)]
 pub struct PyTempStoreMode {
     pub inner: TempStoreMode,
@@ -998,7 +998,7 @@ impl PyTempStoreMode {
 }
 
 /// Python wrapper for AutoVacuumMode
-#[pyclass(name = "AutoVacuumMode")]
+#[pyclass(name = "AutoVacuumMode", from_py_object)]
 #[derive(Clone)]
 pub struct PyAutoVacuumMode {
     pub inner: AutoVacuumMode,
@@ -1019,7 +1019,7 @@ impl PyAutoVacuumMode {
 }
 
 /// Python wrapper for WalConfig
-#[pyclass(name = "WalConfig")]
+#[pyclass(name = "WalConfig", from_py_object)]
 #[derive(Clone)]
 pub struct PyWalConfig {
     pub inner: WalConfig,
@@ -1127,7 +1127,7 @@ impl PyWalConfig {
 }
 
 /// Python wrapper for WalStats
-#[pyclass(name = "WalStats")]
+#[pyclass(name = "WalStats", from_py_object)]
 #[derive(Clone)]
 pub struct PyWalStats {
     pub inner: WalStats,
@@ -1179,7 +1179,7 @@ impl PyWalStats {
 // ============================================================================
 
 /// Python wrapper for ReadPreference
-#[pyclass(name = "ReadPreference")]
+#[pyclass(name = "ReadPreference", from_py_object)]
 #[derive(Clone)]
 pub struct PyReadPreference {
     pub inner: ReadPreference,
@@ -1200,7 +1200,7 @@ impl PyReadPreference {
 }
 
 /// Python wrapper for ReplicaConfig
-#[pyclass(name = "ReplicaConfig")]
+#[pyclass(name = "ReplicaConfig", from_py_object)]
 #[derive(Clone)]
 pub struct PyReplicaConfig {
     pub inner: ReplicaConfig,
@@ -1273,7 +1273,7 @@ impl PyReadReplicaManager {
 // ============================================================================
 
 /// Python wrapper for EvictionPolicy
-#[pyclass(name = "EvictionPolicy")]
+#[pyclass(name = "EvictionPolicy", from_py_object)]
 #[derive(Clone)]
 pub struct PyEvictionPolicy {
     pub inner: EvictionPolicy,
@@ -1294,7 +1294,7 @@ impl PyEvictionPolicy {
 }
 
 /// Python wrapper for CacheConfig
-#[pyclass(name = "CacheConfig")]
+#[pyclass(name = "CacheConfig", from_py_object)]
 #[derive(Clone)]
 pub struct PyCacheConfig {
     pub inner: CacheConfig,
@@ -1380,7 +1380,7 @@ impl PyCacheManager {
 // ============================================================================
 
 /// Python wrapper for CompressionAlgorithm
-#[pyclass(name = "CompressionAlgorithm")]
+#[pyclass(name = "CompressionAlgorithm", from_py_object)]
 #[derive(Clone)]
 pub struct PyCompressionAlgorithm {
     pub inner: CompressionAlgorithm,
@@ -1403,7 +1403,7 @@ impl PyCompressionAlgorithm {
 }
 
 /// Python wrapper for CompressionConfig
-#[pyclass(name = "CompressionConfig")]
+#[pyclass(name = "CompressionConfig", from_py_object)]
 #[derive(Clone)]
 pub struct PyCompressionConfig {
     pub inner: CompressionConfig,
@@ -1496,12 +1496,12 @@ pub fn benchmark_wal_configurations<'py>(
     database_path: String,
     configs: Vec<(String, PyWalConfig)>,
     num_operations: usize,
-) -> PyResult<&'py PyAny> {
+) -> PyResult<Bound<'py, PyAny>> {
     let configs: Vec<(String, WalConfig)> = configs.into_iter()
         .map(|(name, config)| (name, config.inner))
         .collect();
         
-    pyo3_asyncio::tokio::future_into_py(py, async move {
+    pyo3_async_runtimes::tokio::future_into_py(py, async move {
         match eventuali_core::performance::wal_optimization::benchmark_wal_configurations(
             database_path, 
             configs, 
@@ -1526,15 +1526,15 @@ pub fn benchmark_wal_configurations<'py>(
 }
 
 /// Register performance optimization Python module
-pub fn register_performance_module(py: Python, m: &PyModule) -> PyResult<()> {
+pub fn register_performance_module(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     let performance_module = PyModule::new(py, "performance")?;
     
     // Connection pooling
     performance_module.add_class::<PyPoolConfig>()?;
     performance_module.add_class::<PyPoolStats>()?;
     performance_module.add_class::<PyConnectionPool>()?;
-    performance_module.add_function(wrap_pyfunction!(benchmark_connection_pool, performance_module)?)?;
-    performance_module.add_function(wrap_pyfunction!(compare_pool_configurations, performance_module)?)?;
+    performance_module.add_function(wrap_pyfunction!(benchmark_connection_pool, &performance_module)?)?;
+    performance_module.add_function(wrap_pyfunction!(compare_pool_configurations, &performance_module)?)?;
     
     // WAL optimization classes
     performance_module.add_class::<PyWalSynchronousMode>()?;
@@ -1543,7 +1543,7 @@ pub fn register_performance_module(py: Python, m: &PyModule) -> PyResult<()> {
     performance_module.add_class::<PyAutoVacuumMode>()?;
     performance_module.add_class::<PyWalConfig>()?;
     performance_module.add_class::<PyWalStats>()?;
-    performance_module.add_function(wrap_pyfunction!(benchmark_wal_configurations, performance_module)?)?;
+    performance_module.add_function(wrap_pyfunction!(benchmark_wal_configurations, &performance_module)?)?;
     
     // Read replica classes
     performance_module.add_class::<PyReadPreference>()?;
@@ -1563,9 +1563,9 @@ pub fn register_performance_module(py: Python, m: &PyModule) -> PyResult<()> {
     // Batch processing (temporarily disabled - complex async/sync conflicts)
     // performance_module.add_class::<PyBatchConfig>()?;
     // performance_module.add_class::<PyBatchStats>()?;
-    // performance_module.add_function(wrap_pyfunction!(benchmark_batch_processing, performance_module)?)?;
-    // performance_module.add_function(wrap_pyfunction!(benchmark_integrated_performance, performance_module)?)?;
+    // performance_module.add_function(wrap_pyfunction!(benchmark_batch_processing, &performance_module)?)?;
+    // performance_module.add_function(wrap_pyfunction!(benchmark_integrated_performance, &performance_module)?)?;
     
-    m.add_submodule(performance_module)?;
+    m.add_submodule(&performance_module)?;
     Ok(())
 }

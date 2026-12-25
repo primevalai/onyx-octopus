@@ -1,7 +1,7 @@
 use pyo3::prelude::*;
 use eventuali_core::{Aggregate as CoreAggregate};
 
-#[pyclass]
+#[pyclass(from_py_object)]
 #[derive(Clone)]
 pub struct PyAggregate {
     pub inner: CoreAggregate,
