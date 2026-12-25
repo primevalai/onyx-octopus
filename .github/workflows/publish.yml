@@ -164,13 +164,14 @@ jobs:
         sdist-env/bin/python -c "import eventuali"
 
     - name: Test server packages
+      timeout-minutes: 10
       run: |
         uv venv server-env --python 3.12
         uv pip install --no-sources --python server-env wheel/*.whl dist/*.whl
         server-env/bin/python -c "import eventuali_api_server, eventuali_mcp_server.main"
         server-env/bin/eventuali-api-server --help
-        server-env/bin/python -m pytest eventuali-api-server/tests/test_config.py
-        server-env/bin/python -m pytest eventuali-mcp-server/tests/test_version.py
+        server-env/bin/python -m pytest eventuali-api-server/tests/test_config.py eventuali-api-server/tests/test_main.py
+        server-env/bin/python -m pytest eventuali-mcp-server/tests
 
     - name: Upload packages
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
