@@ -21,18 +21,6 @@ fn random_source_error(error: getrandom::Error) -> EventualiError {
     EventualiError::InvalidState(format!("The system gave no random bytes: {error}"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_random_source_error() {
-        let error = random_source_error(getrandom::Error::UNSUPPORTED);
-
-        assert!(matches!(error, EventualiError::InvalidState(_)));
-    }
-}
-
 pub use encryption::{
     EventEncryption, KeyManager, EncryptionKey, EncryptedEventData, EncryptionAlgorithm
 };
@@ -73,3 +61,15 @@ pub use vulnerability::{
     VulnerabilityCategory, VulnerabilitySeverity, VulnerabilityStatus,
     PenetrationTestFramework, PenetrationTest, AttackScenario, AttackType
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_random_source_error() {
+        let error = random_source_error(getrandom::Error::UNSUPPORTED);
+
+        assert!(matches!(error, EventualiError::InvalidState(_)));
+    }
+}
