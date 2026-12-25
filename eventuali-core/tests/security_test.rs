@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose, Engine as _};
 use eventuali_core::security::{
-    EncryptedEventData, EventEncryption, EventSigner, KeyManager, RbacManager, SecurityLevel,
+    random_bytes, EncryptedEventData, EventEncryption, EventSigner, KeyManager, RbacManager, SecurityLevel,
     SignatureAlgorithm, SignedEvent, SigningKeyManager,
 };
 use eventuali_core::{Event, EventData};
@@ -125,6 +125,28 @@ fn nonces_do_not_follow_from_the_clock() {
         .count();
 
     assert_eq!(predictable, 0);
+}
+
+/// A constant, a counter or a clock leaves some byte positions with few values
+#[test]
+fn every_byte_of_nonces_and_random_bytes_changes() {
+    let encryption = EventEncryption::with_key("key".to_string(), vec![1; 32]).unwrap();
+    let nonces: Vec<_> = (0..256)
+        .map(|_| encryption.encrypt_event_data(&json_data()).unwrap().iv)
+        .collect();
+    let random: Vec<_> = (0..256).map(|_| random_bytes(32).unwrap()).collect();
+
+    let fewest_values = [nonces, random].map(|samples| {
+        (0..samples[0].len())
+            .map(|position| {
+                let values: HashSet<_> = samples.iter().map(|bytes| bytes[position]).collect();
+                values.len()
+            })
+            .min()
+            .unwrap()
+    });
+
+    assert!(fewest_values.iter().all(|&values| values > 64), "{fewest_values:?}");
 }
 
 #[test]

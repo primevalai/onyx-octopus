@@ -777,6 +777,25 @@ mod tests {
         assert!(rbac.roles.contains_key("system:guest"));
     }
 
+    /// The check of an unknown user must do the same work as the check of a real password
+    #[test]
+    fn test_dummy_hash_has_the_parameters_of_a_real_hash() {
+        let mut rbac = RbacManager::new();
+        let user_id = rbac.create_user(
+            "test_user".to_string(),
+            "test@example.com".to_string(),
+            SecurityLevel::Internal,
+        ).unwrap();
+        rbac.set_password(&user_id, "password").unwrap();
+        // The fourth and fifth parts are the salt and the hash
+        let shape = |hash: &str| {
+            let parts: Vec<_> = hash.split('$').map(str::to_string).collect();
+            (parts[..4].to_vec(), parts[4].len(), parts[5].len())
+        };
+
+        assert_eq!(shape(DUMMY_PASSWORD_HASH), shape(&rbac.password_hashes[&user_id]));
+    }
+
     #[test]
     fn test_user_creation() {
         let mut rbac = RbacManager::new();
