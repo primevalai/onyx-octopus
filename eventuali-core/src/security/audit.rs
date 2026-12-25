@@ -513,7 +513,10 @@ impl AuditManager {
         })
     }
 
-    /// Verify integrity of audit trail using cryptographic hashes
+    /// Verify the entry IDs, the timestamps and the order of the audit trail
+    ///
+    /// **Known weakness:** the hash does not cover the other fields. A change to the user, the
+    /// action or the outcome of an entry is not detected.
     pub fn verify_integrity(&self) -> IntegrityStatus {
         let mut verification_errors = Vec::new();
         let mut tamper_detected = false;

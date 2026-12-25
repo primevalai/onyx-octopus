@@ -93,22 +93,6 @@ class UserProjection(Projection):
 await streamer.start()
 ```
 
-### Security Pattern
-
-```python
-from eventuali import EventEncryption, KeyManager
-
-# Setup encryption
-key_manager = KeyManager()
-encryption = EventEncryption(key_manager)
-
-# Encrypt events automatically
-encrypted_store = await EventStore.create(
-    connection_string="postgresql://...",
-    encryption=encryption
-)
-```
-
 ## 📊 Performance Characteristics
 
 ### Core Operations

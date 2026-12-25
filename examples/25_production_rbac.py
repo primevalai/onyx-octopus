@@ -104,6 +104,10 @@ class ProductionRBACDemo:
         self.rbac_manager.assign_role_to_user(consultant_id, "system:guest")
         print(f"   ✅ External Consultant: ext.consultant (Guest) - {consultant_id[:8]}...")
         
+        # A user cannot log in without a password
+        for user_id in [ceo_id, *manager_ids, *employee_ids, consultant_id]:
+            self.rbac_manager.set_password(user_id, "secure_password_123")
+        
         return {
             'ceo': ceo_id,
             'managers': manager_ids,

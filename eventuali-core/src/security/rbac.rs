@@ -440,6 +440,9 @@ impl RbacManager {
     }
     
     /// Authenticate user and create session
+    ///
+    /// The password check is slow on purpose. There is no limit on attempts, so the caller must
+    /// set one.
     pub fn authenticate(&mut self, username: &str, password: &str, ip_address: Option<String>) -> Result<String> {
         let user_id = self.users.values()
             .find(|u| u.username == username && u.is_active)

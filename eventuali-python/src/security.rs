@@ -462,6 +462,9 @@ impl PyRbacManager {
     }
 
     /// Authenticate user and return session token
+    ///
+    /// The password check is slow on purpose, and it holds the interpreter lock. There is no
+    /// limit on attempts, so the caller must set one.
     #[pyo3(signature = (username, password, ip_address=None))]
     pub fn authenticate(&mut self, username: String, password: String, ip_address: Option<String>) -> PyResult<String> {
         self.inner
@@ -885,7 +888,10 @@ impl PyAuditManager {
             .map_err(map_rust_error_to_python)
     }
 
-    /// Verify audit trail integrity
+    /// Verify the entry IDs, the timestamps and the order of the audit trail
+    ///
+    /// Known weakness: the hash does not cover the other fields. A change to the user, the
+    /// action or the outcome of an entry is not detected.
     pub fn verify_integrity(&self) -> PyIntegrityStatus {
         let status = self.inner.verify_integrity();
         PyIntegrityStatus { inner: status }
@@ -3055,7 +3061,10 @@ impl PyPenetrationTestFramework {
             .map_err(map_rust_error_to_python)
     }
 
-    /// Execute penetration test
+    /// Record a result for each penetration test scenario
+    ///
+    /// Known weakness: this function runs no attack. It reports each scenario as unsuccessful,
+    /// also when the system is vulnerable. Do not use the result as proof of security.
     pub fn execute_test(&mut self, test_id: &str, events: Vec<PyEvent>) -> PyResult<()> {
         let rt = tokio::runtime::Runtime::new()
             .map_err(|e| PyRuntimeError::new_err(format!("Failed to create tokio runtime: {e}")))?;
