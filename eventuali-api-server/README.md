@@ -21,6 +21,10 @@ A FastAPI-based REST and Server-Sent Events (SSE) API server for the Eventuali e
 pip install eventuali-api-server
 ```
 
+## Security
+
+**The server has no login.** Anyone who can reach its port can read and emit events. The default address `127.0.0.1` accepts only local connections, but the Docker image listens on all addresses (`0.0.0.0`). Run the server only on a trusted network, or behind a proxy that has a login.
+
 ## Quick Start
 
 ### Start the server with defaults:
