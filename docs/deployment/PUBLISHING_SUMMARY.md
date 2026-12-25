@@ -44,8 +44,8 @@ Like **npm** for Node.js and **NuGet** for .NET, Eventuali is now ready for **Py
 cd eventuali-python
 uv run maturin publish --repository testpypi
 
-# Validate staging install
-pip install --index-url https://test.pypi.org/simple/ eventuali
+# Validate staging install: follow "Test an installation from TestPyPI" in PUBLISHING.md.
+# Do not use TestPyPI as a package index: anyone can upload a dependency there.
 
 # Publish to production  
 uv run maturin publish

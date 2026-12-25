@@ -102,10 +102,26 @@ uv run maturin build --release
 
 # Publish to TestPyPI
 uv run maturin publish --repository testpypi
-
-# Test installation
-pip install --index-url https://test.pypi.org/simple/ eventuali
 ```
+
+#### Test an installation from TestPyPI
+
+Do not use TestPyPI as a package index, also not as an extra index. Anyone can upload a package there under the name of one of our dependencies, and an install can run its code. Take only our own wheel from TestPyPI, and all dependencies from PyPI:
+
+1. Open https://test.pypi.org/project/eventuali/#files and copy the URL of the wheel for your platform.
+2. Get the expected SHA-256 from the build, not from TestPyPI. For a wheel from GitHub Actions, download the `dist-*` artifact of that run and use `sha256sum` on the wheel. For a local build, use the wheel in `target/wheels/`.
+3. Download the wheel, compare the hash, and install the file. Stop if the hash is different.
+
+```bash
+curl -fLO "<wheel URL>"
+echo "<expected SHA-256>  <wheel file>" | sha256sum --check
+
+uv venv test-env
+uv pip install --python test-env --default-index https://pypi.org/simple/ --only-binary :all: "./<wheel file>"
+uv run --no-project --python test-env python -c "import eventuali"
+```
+
+To test a server package, do steps 1 to 3 for each of our packages that it needs, and give all the wheel files to one `uv pip install` command.
 
 ### PyPI (Production)
 
