@@ -267,6 +267,7 @@ DEPTH = "attributes can have at most 64 nested levels"
 INTEGER = "attributes can hold only integers from -2^63 to 2^64-1"
 NUMBER = "attributes can hold only finite numbers"
 UNICODE = "text must be valid Unicode"
+NAME = "attribute names cannot start with $"
 
 
 @pytest.mark.parametrize("kind", ["agent", "workflow", "system"])
@@ -285,6 +286,10 @@ UNICODE = "text must be valid Unicode"
     ({"aggregate_id": "\ud800"}, UNICODE),
     ({"causation_id": "\ud800"}, UNICODE),
     ({"correlation_id": "\ud800"}, UNICODE),
+    ({"attributes": {"$name": 1}}, NAME),
+    ({"attributes": {"v": {"$name": 1}}}, NAME),
+    ({"attributes": {"v": [{"$name": 1}]}}, NAME),
+    ({"attributes": {"v": {"a": 1, "$name": 1}}}, NAME),
 ])
 def test_emit_refuses_other_input(client, kind, change, detail):
     """Input outside the limits gives a 422 and stores nothing."""
@@ -327,6 +332,9 @@ def test_emit_accepts_an_empty_name_or_prompt(client, kind, field):
     1.7976931348623157e308,
     "\U0001f600",
     None,
+    "$name",
+    ["$name"],
+    {"na$me": 1, "name$": "$"},
 ])
 def test_emit_keeps_the_last_accepted_values(client, value):
     """A value at a limit is stored and read back without a change."""
