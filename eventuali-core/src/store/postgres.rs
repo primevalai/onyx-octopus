@@ -12,6 +12,8 @@ use uuid::Uuid;
 /// Advisory lock key that all stores share during schema setup ("eventual" in ASCII)
 const SCHEMA_SETUP_LOCK: i64 = 0x6576_656e_7475_616c;
 
+const INDEXED_COLUMNS: [&str; 3] = ["aggregate_id", "aggregate_type", "timestamp"];
+
 pub struct PostgreSQLBackend {
     pool: PgPool,
     table_name: String,
@@ -44,7 +46,32 @@ impl PostgreSQLBackend {
         }
     }
 
+    /// Check the schema that `CREATE TABLE` uses, not the full search path.
+    async fn schema_is_complete(&self) -> Result<bool> {
+        let table_name = &self.table_name;
+        let mut relations = vec![table_name.clone()];
+        relations.extend(INDEXED_COLUMNS.map(|column| format!("idx_{table_name}_{column}")));
+
+        let complete = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(to_regclass(quote_ident(current_schema()) || '.' || relation)) = COUNT(*)
+            FROM unnest($1::text[]) AS relation
+            "#,
+        )
+        .bind(relations)
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(complete)
+    }
+
     async fn create_tables(&self) -> Result<()> {
+        // Even with IF NOT EXISTS, the statements below need the right to create
+        // objects, and CREATE INDEX waits for open write transactions
+        if self.schema_is_complete().await? {
+            return Ok(());
+        }
+
         let table_name = &self.table_name;
         let create_events_table = format!(
             r#"
@@ -72,7 +99,7 @@ impl PostgreSQLBackend {
             .execute(&mut *tx)
             .await?;
         sqlx::query(&create_events_table).execute(&mut *tx).await?;
-        for column in ["aggregate_id", "aggregate_type", "timestamp"] {
+        for column in INDEXED_COLUMNS {
             let create_index = format!(
                 "CREATE INDEX IF NOT EXISTS idx_{table_name}_{column} ON {table_name} ({column})"
             );
