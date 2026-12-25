@@ -65,7 +65,15 @@ eventuali config --key output_format
 
 The configuration file keeps the full `database_url`, also after `eventuali init`. If the URL holds a password, let only your own user read the file.
 
-The CLI prints only the database type, not the URL. This is also true for `config --list` and `config --key database_url`. If the reason of a database error repeats the password or a parameter value of the URL, the CLI does not print the reason. If the database driver refuses the URL, the CLI prints only `the database URL is not valid; check its options`.
+In its own messages, the CLI prints only the database type, not the URL. `config --list`, `config --key` and `--verbose` do the same for each value that contains `://`.
+
+The reason of a database error comes from the driver or the server. The CLI does not print it if it repeats the password or a parameter value as the URL holds it. This can also hide a useful reason, for example if the password is also the user name. If the driver refuses the URL, the CLI prints only `the driver refuses the database URL or a key file that it names; encode special characters in the password`.
+
+Some output can still show a part of the URL:
+
+- A database error can repeat the user name, the database name, or a part of the `options` parameter. Put no secret there.
+- If a password or parameter of an SQLite URL holds a `/`, an error about its folder can show a part of it.
+- If you forget `--database-url` before a URL, or give a URL to another option, the usage error repeats what you typed. The log of a CI job can keep it.
 
 A new backup file holds only the database type. Backup files from version 0.2.2 and older hold the full URL. If you gave such a file or old CLI output to another person, change the database password.
 

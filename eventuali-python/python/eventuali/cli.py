@@ -91,9 +91,10 @@ def describe_database(url: Any) -> str:
 
 
 def describe_config(config: Dict[str, Any]) -> Dict[str, Any]:
-    """Copy the configuration with the database type in place of the URL."""
+    """Copy the configuration with the database type in place of each URL."""
     return {
-        key: describe_database(value) if key == 'database_url' else value
+        key: describe_database(value)
+        if key == 'database_url' or '://' in str(value) else value
         for key, value in config.items()
     }
 
@@ -112,7 +113,10 @@ def describe_error(error: Exception, url: str) -> str:
     text = str(error)
     # The driver can decode, escape or cut a value before it repeats it
     if "error with configuration" in text:
-        return "the database URL is not valid; check its options"
+        return (
+            "the driver refuses the database URL or a key file that it names; "
+            "encode special characters in the password"
+        )
     if any(s and (s in text or unquote(s) in text) for s in secrets):
         return "the reason repeats a part of the connection string and is not shown"
     return text
@@ -207,19 +211,24 @@ def init(ctx, database_url, force):
         
         sqlite_file = Path(sqlite_path)
         
-        # Create parent directories if they don't exist
-        if sqlite_file.parent != sqlite_file.parent.anchor:  # Check if parent is not root
-            sqlite_file.parent.mkdir(parents=True, exist_ok=True)
-            print_info("Created the directory of the database file")
-        
-        # Check if file exists and handle force flag
-        if sqlite_file.exists() and not force:
-            print_error("Database file already exists")
-            print_info("Use --force to overwrite existing database")
+        try:
+            # Create parent directories if they don't exist
+            if sqlite_file.parent != sqlite_file.parent.anchor:  # Check if parent is not root
+                sqlite_file.parent.mkdir(parents=True, exist_ok=True)
+                print_info("Created the directory of the database file")
+
+            # Check if file exists and handle force flag
+            if sqlite_file.exists() and not force:
+                print_error("Database file already exists")
+                print_info("Use --force to overwrite existing database")
+                sys.exit(1)
+            elif sqlite_file.exists() and force:
+                print_info("Removing existing database file")
+                sqlite_file.unlink()
+        except OSError as e:
+            # The full text of the error repeats the path
+            print_error(f"Database initialization failed: {e.strerror}")
             sys.exit(1)
-        elif sqlite_file.exists() and force:
-            print_info("Removing existing database file")
-            sqlite_file.unlink()
     
     async def _init():
         try:
