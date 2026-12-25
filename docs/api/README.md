@@ -39,7 +39,7 @@ Complete API documentation for Eventuali's Python interface, generated from actu
 
 ### Observability
 
-- **[ObservabilityService](observability/service.md)** - OpenTelemetry integration
+- **[ObservabilityService](observability/service.md)** - Prometheus metrics and tracing
 - **[HealthMonitor](observability/health.md)** - System health monitoring
 - **[PerformanceProfiler](observability/profiler.md)** - Performance analysis
 

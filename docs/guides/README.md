@@ -154,7 +154,7 @@ These guides use working examples from the `examples/` directory to demonstrate 
 
 ### [Monitoring & Observability](monitoring-observability.md)
 **Production monitoring setup**
-- OpenTelemetry integration
+- Prometheus metrics and tracing
 - Prometheus metrics
 - Grafana dashboards
 - Alert configuration

@@ -1,5 +1,15 @@
 # Phase 2 Advanced Security Features - Implementation Complete
 
+## Known weaknesses
+
+This document is a record of the first implementation. Where the text below differs from this section, this section is correct:
+
+- **Data retention:** `enforce_retention` changes no event. It deletes, anonymizes, archives and encrypts nothing, although its result counts the events as if it did.
+- **Penetration testing:** `execute_test` runs no attack. It reports each scenario as unsuccessful, also when the system is vulnerable.
+- **Audit trail:** the hash covers only the entry IDs, the timestamps and the order. It has no key, and it does not detect the removal of the last entries.
+
+Do not use these features as proof of security or of compliance with GDPR, HIPAA, PCI DSS, SOX or another standard.
+
 ## Overview
 
 All Phase 2 advanced security features have been successfully implemented for the Eventuali event sourcing project. This implementation includes comprehensive Rust core modules, Python bindings, and detailed working examples demonstrating production-ready security capabilities.
