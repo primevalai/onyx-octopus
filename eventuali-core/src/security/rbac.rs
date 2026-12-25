@@ -1,5 +1,6 @@
 use super::random_bytes;
 use crate::{EventualiError, Result};
+use argon2::{Argon2, PasswordHasher, password_hash};
 use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -10,6 +11,8 @@ use uuid::Uuid;
 pub struct RbacManager {
     roles: HashMap<String, Role>,
     users: HashMap<String, User>,
+    /// Kept out of `User`, which callers can serialize
+    password_hashes: HashMap<String, String>,
     permissions: HashMap<String, Permission>,
     sessions: HashMap<String, Session>,
     audit_log: Vec<AuditEntry>,
@@ -148,6 +151,7 @@ impl RbacManager {
         let mut rbac = Self {
             roles: HashMap::new(),
             users: HashMap::new(),
+            password_hashes: HashMap::new(),
             permissions: HashMap::new(),
             sessions: HashMap::new(),
             audit_log: Vec::new(),
@@ -316,6 +320,32 @@ impl RbacManager {
         });
         
         Ok(user_id)
+    }
+    
+    /// Set the password of a user, who cannot log in without one
+    ///
+    /// The manager stores an Argon2id hash. It keeps the existing sessions of the user.
+    pub fn set_password(&mut self, user_id: &str, password: &str) -> Result<()> {
+        let hash = Argon2::default()
+            .hash_password_with_salt(password.as_bytes(), &random_bytes(16)?)
+            .map_err(password_hash_error)?;
+        self.password_hashes.insert(user_id.to_string(), hash.to_string());
+        
+        self.audit_log.push(AuditEntry {
+            audit_id: Uuid::new_v4().to_string(),
+            user_id: user_id.to_string(),
+            action: "password:set".to_string(),
+            resource: "user".to_string(),
+            resource_id: Some(user_id.to_string()),
+            decision: AccessDecision::Allow,
+            timestamp: Utc::now(),
+            ip_address: None,
+            session_id: None,
+            reason: Some("Password set".to_string()),
+            metadata: HashMap::new(),
+        });
+        
+        Ok(())
     }
     
     /// Assign role to user
@@ -704,6 +734,10 @@ impl SecurityLevel {
     }
 }
 
+fn password_hash_error(error: password_hash::Error) -> EventualiError {
+    EventualiError::Authentication(format!("Cannot hash the password: {error}"))
+}
+
 impl Default for RbacManager {
     fn default() -> Self {
         Self::new()
@@ -782,6 +816,7 @@ mod tests {
         ).unwrap();
         
         rbac.assign_role_to_user(&user_id, "system:employee").unwrap();
+        rbac.set_password(&user_id, "password").unwrap();
         
         let token = rbac.authenticate("auth_user", "password", Some("192.168.1.1".to_string())).unwrap();
         assert!(!token.is_empty());
@@ -792,6 +827,47 @@ mod tests {
         
         let decision = rbac.check_access(&token, "events", "delete", None);
         assert!(matches!(decision, AccessDecision::DenyWithReason(_)));
+    }
+
+    #[test]
+    fn test_inactive_user_cannot_log_in() {
+        let mut rbac = RbacManager::new();
+        let user_id = rbac.create_user(
+            "inactive".to_string(),
+            "inactive@example.com".to_string(),
+            SecurityLevel::Internal,
+        ).unwrap();
+        rbac.set_password(&user_id, "password").unwrap();
+        rbac.users.get_mut(&user_id).unwrap().is_active = false;
+        
+        let error = rbac.authenticate("inactive", "password", None).unwrap_err();
+        
+        assert_eq!(error.to_string(), "Authentication error: Invalid credentials");
+    }
+
+    #[test]
+    fn test_password_is_stored_as_a_salted_argon2id_hash() {
+        let mut rbac = RbacManager::new();
+        for username in ["first", "second"] {
+            let user_id = rbac.create_user(
+                username.to_string(),
+                format!("{username}@example.com"),
+                SecurityLevel::Internal,
+            ).unwrap();
+            rbac.set_password(&user_id, "same password").unwrap();
+        }
+        
+        let hashes: HashSet<_> = rbac.password_hashes.values().collect();
+        
+        assert_eq!(hashes.len(), 2);
+        assert!(hashes.iter().all(|hash| hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$")));
+    }
+
+    #[test]
+    fn test_password_hash_error() {
+        let error = password_hash_error(password_hash::Error::SaltInvalid);
+        
+        assert!(matches!(error, EventualiError::Authentication(_)));
     }
 
     #[test]

@@ -440,6 +440,13 @@ impl PyRbacManager {
             .map_err(map_rust_error_to_python)
     }
 
+    /// Set the password of a user, who cannot log in without one
+    pub fn set_password(&mut self, user_id: String, password: String) -> PyResult<()> {
+        self.inner
+            .set_password(&user_id, &password)
+            .map_err(map_rust_error_to_python)
+    }
+
     /// Assign role to user
     pub fn assign_role_to_user(&mut self, user_id: String, role_id: String) -> PyResult<()> {
         self.inner
