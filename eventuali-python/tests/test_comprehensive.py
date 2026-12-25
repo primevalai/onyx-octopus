@@ -298,7 +298,7 @@ class TestPerformance:
         import time
         
         event_count = 1000
-        start_time = time.time()
+        start_time = time.perf_counter()
         
         events = []
         for i in range(event_count):
@@ -308,7 +308,7 @@ class TestPerformance:
             )
             events.append(event)
         
-        end_time = time.time()
+        end_time = time.perf_counter()
         duration = end_time - start_time
         events_per_sec = event_count / duration
         
@@ -326,20 +326,20 @@ class TestPerformance:
             events.append(event)
         
         # Test JSON serialization
-        start_time = time.time()
+        start_time = time.perf_counter()
         json_strings = []
         for event in events:
             json_str = event.to_json()
             json_strings.append(json_str)
-        end_time = time.time()
+        end_time = time.perf_counter()
         
         serialize_duration = end_time - start_time
         
         # Test deserialization
-        start_time = time.time()
+        start_time = time.perf_counter()
         for json_str in json_strings:
             restored = UserRegistered.from_json(json_str)
-        end_time = time.time()
+        end_time = time.perf_counter()
         
         deserialize_duration = end_time - start_time
         
@@ -372,9 +372,9 @@ class TestPerformance:
             events.append(event)
         
         # Test replay performance
-        start_time = time.time()
+        start_time = time.perf_counter()
         user = User.from_events(events)
-        end_time = time.time()
+        end_time = time.perf_counter()
         
         replay_duration = end_time - start_time
         events_per_sec = len(events) / replay_duration

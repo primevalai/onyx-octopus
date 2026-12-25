@@ -77,15 +77,13 @@ The project now includes automated CI/CD workflows:
 **📁 `.github/workflows/publish.yml`**:
 - **Triggers**: Push to master (TestPyPI), Release tags (PyPI)
 - **Packages**: All three packages published automatically
-- **Core Library**: Windows, macOS, Linux (x86_64 + ARM64) wheels
+- **Core Library**: Windows x86_64, macOS arm64 and Linux (x86_64 + aarch64, manylinux2014) wheels
 - **API/MCP Servers**: Platform-independent pure Python wheels
-- **Python versions**: 3.9 - 3.12 (eventuali), 3.9+ (api-server), 3.10+ (mcp-server)
+- **Python versions**: 3.9+ (eventuali), 3.9+ (api-server), 3.10+ (mcp-server)
+- **Testing**: Each wheel is tested on Python 3.9 and 3.15 in the job that builds it. Only these tested wheels are published.
+- **Versions**: `scripts/set_version.py` writes the version before each build. A release takes it from the tag, and its servers require that version of `eventuali` or later.
+- **Rust packages**: Each build job saves its `Cargo.lock` as a workflow artifact
 - **Security**: Trusted publishing (no stored secrets)
-
-**📁 `.github/workflows/build-manylinux.yml`**:
-- **Purpose**: Build manylinux wheels for broad Linux compatibility
-- **Targets**: x86_64, aarch64 architectures
-- **Testing**: Python versions 3.10-3.12
 
 ### Automated Workflow Triggers
 
@@ -227,9 +225,9 @@ eventuali (core)
 
 **Supported Platforms** (via automated wheels):
 - **Linux**: x86_64, aarch64 (manylinux2014+)
-- **macOS**: x86_64, Apple Silicon (M1/M2)
+- **macOS**: Apple Silicon (arm64)
 - **Windows**: x86_64
-- **Python**: 3.9, 3.10, 3.11, 3.12
+- **Python**: 3.9 or later
 
 **Fallback**: Source distribution (sdist) compiles on any platform with Rust toolchain.
 
