@@ -188,7 +188,7 @@ def main(ctx, config, verbose):
 
 @main.command()
 @click.option('--database-url', '-d', help='Database URL (e.g., postgresql://user:pass@host/db)')
-@click.option('--force', '-f', is_flag=True, help='Force initialization even if database exists')
+@click.option('--force', '-f', is_flag=True, help='Delete an existing SQLite file with all its events, then create a new one')
 @click.pass_context
 def init(ctx, database_url, force):
     """Initialize a new event store database."""
@@ -218,7 +218,7 @@ def init(ctx, database_url, force):
             # Check if file exists and handle force flag
             if sqlite_file.exists() and not force:
                 print_error("Database file already exists")
-                print_info("Use --force to overwrite existing database")
+                print_info("--force deletes this file with all its events and replaces the existing database with a new one")
                 sys.exit(1)
             elif sqlite_file.exists() and force:
                 print_info("Removing existing database file")

@@ -89,7 +89,7 @@ eventuali init [OPTIONS]
 
 **Options:**
 - `-d, --database-url TEXT`: Database URL (e.g., postgresql://user:pass@host/db)
-- `-f, --force`: Force initialization even if database exists
+- `-f, --force`: Delete an existing SQLite file with all its events, then create a new one. There is no question first. This option changes nothing for PostgreSQL.
 - `--help`: Show help message
 
 **Examples:**
@@ -101,8 +101,8 @@ eventuali init --database-url "sqlite://:memory:"
 # Initialize with PostgreSQL
 eventuali init --database-url "postgresql://user:password@localhost/eventuali"
 
-# Force initialization (overwrites existing)
-eventuali init --force
+# Start again with an empty file: this deletes test.db with all its events
+eventuali init --database-url "sqlite://test.db" --force
 ```
 
 **What it does:**
@@ -356,41 +356,30 @@ eventuali init --database-url "postgresql://user:pass@prod-db/events"
 # 2. Run migrations for schema updates
 eventuali migrate --version 2.1.0
 
-# 3. Benchmark production performance
-eventuali benchmark --duration 120 --events-per-second 10000
-
-# 4. Set up monitoring queries
+# 3. Set up monitoring queries
 eventuali query --from-version 1000 --limit 100 --output json > recent_events.json
 ```
 
+Do not run `eventuali benchmark` on a production database. It leaves test users there (see [Known Faults](#known-faults)).
+
 ### Disaster Recovery
 
-First restore the database from a copy that you made with the tools of that database. `eventuali backup` and `eventuali restore` do not work.
-
-```bash
-# 1. Replay all events to rebuild projections
-eventuali replay --from-position 0
-
-# 2. Rebuild specific projection
-eventuali replay --projection user-analytics
-
-# 3. Verify data integrity
-eventuali query --limit 1000 --output json | jq '.[] | select(.version == null)'
-```
+Restore the database from a copy that you made with the tools of that database, and check it with those tools. `eventuali backup` and `eventuali restore` do not work. `eventuali replay` does not rebuild a projection, and `eventuali query` does not show stored events (see [Known Faults](#known-faults)).
 
 ## Troubleshooting
 
 ### Connection Issues
 
-```bash
-# Test database connection
-eventuali init --database-url "your-db-url" --force
+Do not use `eventuali init` to test a connection. It writes a test user, and with `--force` it deletes an existing SQLite file with all its events. Older versions of this guide gave that advice.
 
+```bash
 # Check configuration
 eventuali config --list
 ```
 
 ### Performance Issues
+
+Run these commands only on a test database, because they leave test users there.
 
 ```bash
 # Run diagnostics
@@ -409,6 +398,18 @@ eventuali query --aggregate-id problematic-id
 # Check event consistency
 eventuali replay --aggregate-id problematic-id --from-position 0
 ```
+
+## Known Faults
+
+These commands do not do what their messages, or other parts of this guide, say:
+
+- `replay` replays no events and rebuilds no projection, but reports success.
+- `migrate` runs no migration. It creates missing tables, changes the version in the configuration file, and accepts any version.
+- `rollback` does not change the database. It changes only the version in the configuration file.
+- `benchmark` leaves test users (`persist-user-<number>` and `load-user-<number>`) in the database. A second run on the same database can fail with a version conflict.
+- `init` leaves the test user `test-init-user` in the database. A second `init` on the same PostgreSQL database fails with a version conflict.
+- `query` with an aggregate ID finds no events, also if they are stored. Without an ID, it shows sample data, not your events.
+- `health` takes the migration status from the configuration file, not from the database. It also creates a missing SQLite file or missing tables, and changes an SQLite file to WAL mode.
 
 ## Integration with CI/CD
 
