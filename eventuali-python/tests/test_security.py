@@ -1,5 +1,6 @@
 """Tests for login, session tokens, encryption and signatures."""
 
+import asyncio
 import base64
 import subprocess
 import sys
@@ -91,6 +92,22 @@ def test_empty_signing_key_is_refused():
 def test_second_user_with_the_same_name_is_refused(rbac):
     with pytest.raises(ValueError, match="already exists"):
         rbac.create_user("ann", "other@example.com", native.SecurityLevel.internal())
+
+
+@pytest.mark.parametrize(
+    "connection_string",
+    ["mysql://ann:example-password@db.example/events", "example-password"],
+)
+def test_unsupported_connection_string_is_not_repeated(connection_string):
+    async def create():
+        await native.PyEventStore().create(connection_string)
+
+    with pytest.raises(ValueError) as error:
+        asyncio.run(create())
+
+    assert str(error.value) == (
+        "Unsupported connection string format: use postgresql://, postgres:// or sqlite://"
+    )
 
 
 def test_secrets_do_not_use_the_clock_or_the_process():
