@@ -1,5 +1,5 @@
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyCFunction, PyDict, PyList};
 use eventuali_core::{
     EventStoreConfig, create_event_store, EventStore, Event, EventData, EventMetadata
 };
@@ -198,6 +198,31 @@ impl PyEventStore {
     }
 }
 
+/// `serde_json` reads an object with this name as another value; `json.dumps` writes it like this
+const RESERVED_NAME: &str = r#""$serde_json::private::RawValue": "#;
+
+/// Read the output of `json.dumps`, with an error for a value that `serde_json` would change.
+fn parse_attribute(json_module: &Bound<'_, PyModule>, json_str: &str) -> PyResult<serde_json::Value> {
+    let error = |message: String| PyErr::new::<pyo3::exceptions::PyValueError, _>(message);
+    if json_str.contains(RESERVED_NAME) {
+        return Err(error("it uses a reserved name".to_string()));
+    }
+    // `serde_json` reads an integer outside its range as a decimal; such an integer has 19 digits or more
+    if json_str.split(|c: char| !c.is_ascii_digit()).any(|digits| digits.len() >= 19) {
+        let check = PyCFunction::new_closure(json_module.py(), None, None, |args, _| {
+            let digits: String = args.get_item(0)?.extract()?;
+            if digits.parse::<i64>().is_err() && digits.parse::<u64>().is_err() {
+                return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>("an integer is out of range"));
+            }
+            Ok(())
+        })?;
+        let options = PyDict::new(json_module.py());
+        options.set_item("parse_int", check)?;
+        json_module.call_method("loads", (json_str,), Some(&options))?;
+    }
+    serde_json::from_str(json_str).map_err(|e| error(e.to_string()))
+}
+
 impl PyEventStore {
     fn convert_py_events_to_rust(&self, py: Python, events: &Bound<'_, PyList>) -> PyResult<Vec<Event>> {
         let mut rust_events = Vec::new();
@@ -253,9 +278,12 @@ impl PyEventStore {
                         .getattr("dumps")?
                         .call1((value,))?
                         .extract()?;
-                    if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(&json_str) {
-                        data_map.insert(key, json_val);
-                    }
+                    let json_val = parse_attribute(&json_module, &json_str).map_err(|e| {
+                        PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
+                            "The event store cannot keep the value of the attribute '{key}': {}", e.value(py)
+                        ))
+                    })?;
+                    data_map.insert(key, json_val);
                 }
             }
             

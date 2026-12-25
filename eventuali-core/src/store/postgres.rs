@@ -1,5 +1,5 @@
 use crate::{
-    store::{config::validate_table_name, traits::EventStoreBackend, EventStoreConfig},
+    store::{check_read_back, config::validate_table_name, traits::EventStoreBackend, EventStoreConfig, EVENT_COLUMNS},
     Event, EventData, EventMetadata, AggregateId, AggregateVersion, Result, EventualiError,
 };
 use async_trait::async_trait;
@@ -147,11 +147,12 @@ impl EventStoreBackend for PostgreSQLBackend {
                     id, aggregate_id, aggregate_type, event_type, event_version,
                     aggregate_version, event_data, event_data_type, metadata, timestamp
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                RETURNING {EVENT_COLUMNS}
                 "#,
                 self.table_name
             );
 
-            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
+            let row = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(event.id)
                 .bind(&event.aggregate_id)
                 .bind(&event.aggregate_type)
@@ -162,7 +163,7 @@ impl EventStoreBackend for PostgreSQLBackend {
                 .bind(event_data_type)
                 .bind(&metadata_json)
                 .bind(event.timestamp)
-                .execute(&mut *tx)
+                .fetch_one(&mut *tx)
                 .await
                 .map_err(|e| match e {
                     sqlx::Error::Database(db_err) if db_err.is_unique_violation() => {
@@ -173,6 +174,7 @@ impl EventStoreBackend for PostgreSQLBackend {
                     }
                     _ => EventualiError::Database(e),
                 })?;
+            check_read_back(&event, self.row_to_event(row))?;
         }
 
         tx.commit().await?;
