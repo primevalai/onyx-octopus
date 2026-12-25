@@ -145,6 +145,34 @@ async def test_emit_does_not_wait_without_a_limit(config, monkeypatch):
     assert (await post_with_limit("agent", AGENT_EVENT)).status_code == 200
 
 
+async def test_emit_limits_the_wait_of_many_requests(config, monkeypatch):
+    """Requests that wait together all get a 503 and store nothing later."""
+    store = await db_manager.get_store()
+    real_save = store.save
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def save(aggregate):
+        started.set()
+        await release.wait()
+        await real_save(aggregate)
+
+    monkeypatch.setattr(store, "save", save)
+    monkeypatch.setattr(db_manager.config, "database_timeout", 0.1)
+
+    first = asyncio.ensure_future(post_with_limit("agent", AGENT_EVENT))
+    await asyncio.wait_for(started.wait(), timeout=30)
+    others = await asyncio.gather(*(
+        post_with_limit("agent", AGENT_EVENT) for _ in range(20)
+    ))
+    release.set()
+    stored = [await first, await post_with_limit("agent", AGENT_EVENT)]
+
+    assert [r.status_code for r in others] == [503] * 20
+    assert [r.status_code for r in stored] == [200, 200]
+    events = await store.load_events(AGENT_EVENT["aggregate_id"])
+    assert [str(e.event_id) for e in events] == [r.json()["event_id"] for r in stored]
+
+
 async def save_other_event(save):
     """Store an event of another writer as the next version of the aggregate."""
     store = db_manager._store
