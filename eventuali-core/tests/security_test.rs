@@ -6,16 +6,23 @@ use eventuali_core::security::{
 use eventuali_core::{Event, EventData};
 use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::time::Instant;
 
-fn manager_with_user(username: &str) -> RbacManager {
-    let mut rbac = RbacManager::new();
+fn create_user(rbac: &mut RbacManager, username: &str) -> String {
     rbac.create_user(
         username.to_string(),
         format!("{username}@example.com"),
         SecurityLevel::Internal,
     )
-    .unwrap();
-    rbac
+    .unwrap()
+}
+
+/// A manager with the user "ann", whose password is "right password"
+fn manager_with_ann() -> (RbacManager, String) {
+    let mut rbac = RbacManager::new();
+    let user_id = create_user(&mut rbac, "ann");
+    rbac.set_password(&user_id, "right password").unwrap();
+    (rbac, user_id)
 }
 
 fn json_data() -> EventData {
@@ -23,8 +30,72 @@ fn json_data() -> EventData {
 }
 
 #[test]
+fn refused_logins_give_the_same_error() {
+    let (mut rbac, _) = manager_with_ann();
+    create_user(&mut rbac, "user without a password");
+
+    let logins = [
+        ("ann", "wrong password"),
+        ("ann", ""),
+        ("user without a password", "any password"),
+        ("user without a password", ""),
+        ("unknown user", "right password"),
+    ];
+    let results = logins.map(|(username, password)| {
+        rbac.authenticate(username, password, None)
+            .map(|_| "logged in".to_string())
+            .unwrap_or_else(|error| error.to_string())
+    });
+
+    assert_eq!(results, ["Authentication error: Invalid credentials"; 5]);
+}
+
+#[test]
+fn a_new_password_replaces_the_old_one() {
+    let (mut rbac, user_id) = manager_with_ann();
+
+    rbac.set_password(&user_id, "new password").unwrap();
+
+    assert!(rbac.authenticate("ann", "new password", None).is_ok());
+    assert!(rbac.authenticate("ann", "right password", None).is_err());
+}
+
+#[test]
+fn set_password_refuses_an_empty_password_and_an_unknown_user() {
+    let (mut rbac, user_id) = manager_with_ann();
+
+    let results = [
+        rbac.set_password(&user_id, "").is_err(),
+        rbac.set_password("unknown", "password").is_err(),
+    ];
+
+    assert_eq!(results, [true, true]);
+}
+
+/// A fast refusal would show which usernames exist
+#[test]
+fn login_of_an_unknown_user_takes_as_long_as_a_wrong_password() {
+    let (mut rbac, _) = manager_with_ann();
+    let mut fastest_login = |username: &str| {
+        (0..3)
+            .map(|_| {
+                let start = Instant::now();
+                assert!(rbac.authenticate(username, "wrong password", None).is_err());
+                start.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+
+    let known = fastest_login("ann");
+    let unknown = fastest_login("unknown user");
+
+    assert!(unknown > known / 3, "unknown: {unknown:?}, known: {known:?}");
+}
+
+#[test]
 fn session_tokens_have_32_random_bytes() {
-    let mut rbac = manager_with_user("ann");
+    let (mut rbac, _) = manager_with_ann();
 
     let mut tokens = HashSet::new();
     for _ in 0..20 {
@@ -89,7 +160,7 @@ fn empty_signing_key_is_refused() {
 
 #[test]
 fn second_user_with_the_same_name_is_refused() {
-    let mut rbac = manager_with_user("ann");
+    let (mut rbac, _) = manager_with_ann();
 
     let second = rbac.create_user(
         "ann".to_string(),
