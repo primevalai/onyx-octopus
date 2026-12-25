@@ -32,11 +32,13 @@ fn valid_names() -> Vec<String> {
     ]
 }
 
+fn is_table_name_error(error: &Option<EventualiError>) -> bool {
+    matches!(error, Some(EventualiError::Configuration(message)) if message.contains("Invalid table name"))
+}
+
 fn assert_table_name_error(error: EventualiError, name: &str) {
-    assert!(
-        matches!(&error, EventualiError::Configuration(message) if message.contains("Invalid table name")),
-        "{name:?} gave another error: {error}"
-    );
+    let error = Some(error);
+    assert!(is_table_name_error(&error), "{name:?} gave another error: {error:?}");
 }
 
 async fn single_connection_pool() -> SqlitePool {
@@ -49,14 +51,17 @@ async fn single_connection_pool() -> SqlitePool {
 
 #[tokio::test]
 async fn sqlite_store_rejects_invalid_table_names() {
+    let mut wrong = Vec::new();
     for name in invalid_names() {
         let config = EventStoreConfig::sqlite_with_pool(":memory:".to_string(), 1)
             .with_table_name(name.clone());
-        match create_event_store(config).await {
-            Ok(_) => panic!("{name:?} was accepted"),
-            Err(error) => assert_table_name_error(error, &name),
+        let error = create_event_store(config).await.err();
+        if !is_table_name_error(&error) {
+            wrong.push((name, error));
         }
     }
+
+    assert!(wrong.is_empty(), "names without a table name error: {wrong:?}");
 }
 
 #[tokio::test]
@@ -89,13 +94,16 @@ async fn postgres_store_rejects_invalid_table_names_before_it_connects() {
 
 #[tokio::test]
 async fn snapshot_store_rejects_invalid_table_names() {
+    let mut wrong = Vec::new();
     for name in invalid_names() {
         let pool = single_connection_pool().await;
-        match SqliteSnapshotStore::new(pool, Some(name.clone())) {
-            Ok(_) => panic!("{name:?} was accepted"),
-            Err(error) => assert_table_name_error(error, &name),
+        let error = SqliteSnapshotStore::new(pool, Some(name.clone())).err();
+        if !is_table_name_error(&error) {
+            wrong.push((name, error));
         }
     }
+
+    assert!(wrong.is_empty(), "names without a table name error: {wrong:?}");
 }
 
 #[tokio::test]
