@@ -166,7 +166,7 @@ def test_a_failed_connection_does_not_show_the_url(run, command, url):
 @pytest.mark.parametrize("url", [
     f"{POSTGRES_URL}?sslmode=hidden{mark}secret"
     for mark in ("+", '"', "%22", "\\", "%5C", "%0A", "#")
-] + ["sqlite://events.db?hiddensecret"])
+] + ["sqlite://events.db?hiddensecret", f"{POSTGRES_URL}?port=hiddensecret"])
 def test_a_failed_connection_does_not_show_a_changed_value(
     run, tmp_path, monkeypatch, url
 ):
@@ -176,6 +176,8 @@ def test_a_failed_connection_does_not_show_a_changed_value(
     result = run("migrate", "--database-url", url)
 
     assert result.exit_code == 1
+    assert "the database URL is not valid; check its options" in result.output
+    assert "error with configuration" not in result.output
     assert "hidden" not in result.output
     assert "secret" not in result.output
 
