@@ -132,7 +132,8 @@ def test_emit_accepts_an_event_that_is_stored_before_an_error(
     assert len(events) == 1 + other_writer
 
 
-def test_emit_stops_when_other_writers_always_win(client, monkeypatch):
+@pytest.mark.parametrize("kind", ["agent", "workflow", "system"])
+def test_emit_stops_when_other_writers_always_win(client, monkeypatch, kind):
     """A request that loses each version gets a 503 after ten attempts."""
     real_save = db_manager._store.save
     attempts = []
@@ -145,7 +146,7 @@ def test_emit_stops_when_other_writers_always_win(client, monkeypatch):
 
     monkeypatch.setattr(db_manager._store, "save", save)
 
-    response = client.post("/events/emit/agent", json=AGENT_EVENT)
+    response = client.post(f"/events/emit/{kind}", json=AGENT_EVENT)
 
     assert response.status_code == 503
     assert response.json() == {"detail": "Too many writers for this aggregate, try again"}

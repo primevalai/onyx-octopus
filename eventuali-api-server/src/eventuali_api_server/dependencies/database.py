@@ -29,6 +29,9 @@ class DatabaseManager:
                     events_dir = Path(self.config.data_dir)
                     events_dir.mkdir(exist_ok=True)
                     
+                    # Python 3.9 binds a lock to the event loop that creates it
+                    self.write_lock = asyncio.Lock()
+
                     # Create SQLite EventStore
                     db_path = events_dir / "events.db"
                     self._store = await EventStore.create(

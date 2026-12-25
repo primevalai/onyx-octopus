@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/events", tags=["events"])
 
+MAX_ATTEMPTS = 10
+
 
 class ServerEvent(Event):
     """Base class for the events of this server."""
@@ -57,22 +59,31 @@ async def append_event(store: EventStore, event: ServerEvent) -> None:
     if event.timestamp.tzinfo is None:
         event.timestamp = event.timestamp.replace(tzinfo=timezone.utc)
     
-    version = await store.get_aggregate_version(event.aggregate_id) or 0
-    while True:
-        log = EventLog(
-            id=event.aggregate_id,
-            version=version,
-            aggregate_type=event.aggregate_type
-        )
-        log.apply(event)
-        try:
-            return await store.save(log)
-        except Exception:
-            # Try again only if another request took this version
-            current = await store.get_aggregate_version(event.aggregate_id) or 0
-            if current == version:
-                raise
-            version = current
+    async with db_manager.write_lock:
+        version = await store.get_aggregate_version(event.aggregate_id) or 0
+        for _ in range(MAX_ATTEMPTS):
+            log = EventLog(
+                id=event.aggregate_id,
+                version=version,
+                aggregate_type=event.aggregate_type
+            )
+            log.apply(event)
+            try:
+                return await store.save(log)
+            except Exception:
+                newer = await store.load_events(event.aggregate_id, version)
+                # The store can fail after it stored the event
+                if str(event.event_id) in [str(e.event_id) for e in newer]:
+                    return
+                # Try again only if another process took this version
+                if not newer:
+                    raise
+                version = newer[-1].aggregate_version
+
+    raise HTTPException(
+        status_code=503,
+        detail="Too many writers for this aggregate, try again"
+    )
 
 
 class AgentEvent(ServerEvent):
@@ -173,6 +184,8 @@ async def emit_agent_event(
             timestamp=event.timestamp
         )
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error emitting agent event: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -202,6 +215,8 @@ async def emit_workflow_event(
             timestamp=event.timestamp
         )
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error emitting workflow event: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -230,6 +245,8 @@ async def emit_system_event(
             timestamp=event.timestamp
         )
         
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error emitting system event: {e}")
         raise HTTPException(status_code=500, detail=str(e))
