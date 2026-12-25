@@ -11,17 +11,51 @@ on:
 
 permissions:
   contents: read
-  id-token: write  # IMPORTANT: mandatory for trusted publishing
 
 jobs:
-  # Build wheels for different platforms
+  # A release uses its tag; every other run uses a dev version of the latest tag
+  version:
+    name: Choose the version
+    runs-on: ubuntu-latest
+    outputs:
+      arguments: ${{ steps.version.outputs.arguments }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Install UV
+      run: pip install uv
+
+    - name: Test the version step
+      run: uv run --no-project --with pytest pytest scripts/test_set_version.py
+
+    - name: Choose the version
+      id: version
+      env:
+        RELEASE_TAG: ${{ github.event.release.tag_name }}
+      run: |
+        if [ -n "$RELEASE_TAG" ]; then
+          ARGUMENTS="${RELEASE_TAG#v} --require-core"
+        else
+          LATEST_TAG=$(git describe --tags --abbrev=0)
+          ARGUMENTS="${LATEST_TAG#v}.dev$GITHUB_RUN_NUMBER"
+        fi
+        echo "arguments=$ARGUMENTS" | tee -a "$GITHUB_OUTPUT"
+
+  # Build and test the wheels that the publish jobs upload
   build:
     name: Build wheels on ${{ matrix.os }}
+    needs: [version]
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+
     steps:
     - uses: actions/checkout@v4
 
@@ -33,492 +67,144 @@ jobs:
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
 
-    - name: Install Protocol Buffers and OpenSSL (Ubuntu)
-      if: matrix.os == 'ubuntu-latest'
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y protobuf-compiler libssl-dev pkg-config
-
-    - name: Install Protocol Buffers and OpenSSL (macOS)
-      if: matrix.os == 'macos-latest'
-      run: brew install protobuf openssl pkg-config
+    - name: Install Protocol Buffers (macOS)
+      if: runner.os == 'macOS'
+      run: brew install protobuf
 
     - name: Install Protocol Buffers (Windows)
-      if: matrix.os == 'windows-latest'
-      run: |
-        choco install protoc
-        
+      if: runner.os == 'Windows'
+      run: choco install protoc
+
     - name: Install UV
       run: pip install uv
 
-    - name: Install maturin
-      run: |
-        uv tool install maturin
-        echo "$HOME/.local/bin" >> $GITHUB_PATH
-      shell: bash
+    - name: Set the version
+      run: uv run --no-project python scripts/set_version.py ${{ needs.version.outputs.arguments }}
 
-    - name: Build wheels (Unix)
-      if: matrix.os != 'windows-latest'
+    - name: Build wheel
+      uses: PyO3/maturin-action@v1
+      with:
+        args: --release --out dist --find-interpreter
+        manylinux: '2014'
+        working-directory: ./eventuali-python
+
+    - name: Test wheel on the lowest and highest Python
       working-directory: ./eventuali-python
-      run: |
-        # Clean existing compiled artifacts
-        rm -f python/eventuali/_eventuali.*.so python/eventuali/_eventuali.pyd
-        uv run maturin build --release --out dist
-      env:
-        OPENSSL_STATIC: 1
-        OPENSSL_VENDORED: 1
-        OPENSSL_NO_VENDOR: 0
-        
-    - name: Build wheels (Windows)
-      if: matrix.os == 'windows-latest'
-      working-directory: ./eventuali-python
-      run: |
-        # Clean existing compiled artifacts
-        Remove-Item -Path "python\eventuali\_eventuali.pyd" -Force -ErrorAction SilentlyContinue
-        Remove-Item -Path "python\eventuali\_eventuali.*.so" -Force -ErrorAction SilentlyContinue
-        uv add maturin
-        uv run maturin build --release --out dist
-      shell: pwsh
-      env:
-        OPENSSL_STATIC: 1
-        OPENSSL_VENDORED: 1
-        OPENSSL_NO_VENDOR: 0
-        
-    - name: Test wheel installation (Unix)
-      if: matrix.os != 'windows-latest'
-      working-directory: ./eventuali-python
-      run: |
-        uv venv test-env
-        uv pip install dist/*.whl --python test-env
-        source test-env/bin/activate && python -c "import eventuali; print('✓ Package imports successfully')"
-        
-    - name: Test wheel installation (Windows)
-      if: matrix.os == 'windows-latest'
-      working-directory: ./eventuali-python
-      run: |
-        uv venv test-env
-        $wheel = Get-ChildItem -Path "dist\*.whl" | Select-Object -First 1
-        uv pip install $wheel.FullName --python test-env
-        test-env\Scripts\activate.ps1; python -c "import eventuali; print('Package imports successfully')"
-      shell: pwsh
       env:
         PYTHONIOENCODING: utf-8
+      run: |
+        for version in 3.9 3.15; do
+          uv run --no-project --isolated --python "$version" --with dist/*.whl \
+            pytest tests/test_basic.py tests/test_comprehensive.py tests/test_native_api.py
+        done
 
-    - name: Upload wheels as artifacts
+    - name: Upload wheel
       uses: actions/upload-artifact@v4
       with:
-        name: wheels-${{ matrix.os }}
+        name: dist-wheel-${{ matrix.os }}
         path: ./eventuali-python/dist
+        if-no-files-found: error
 
-  # Inject dev versions for TestPyPI builds
-  inject-dev-versions:
-    name: Inject dev versions for TestPyPI
+    - name: Upload Cargo.lock
+      uses: actions/upload-artifact@v4
+      with:
+        name: cargo-lock-${{ matrix.os }}
+        path: Cargo.lock
+        if-no-files-found: error
+
+  # Build the source distribution and the two server packages
+  build-packages:
+    name: Build source distribution and servers
+    needs: [version, build]
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     steps:
     - uses: actions/checkout@v4
-    
-    - name: Inject dev version numbers
-      run: |
-        # Get the latest git tag and strip the 'v' prefix
-        git fetch --tags
-        LATEST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
-        BASE_VERSION=${LATEST_TAG#v}
-        DEV_VERSION="$BASE_VERSION.dev${{ github.run_number }}"
-        echo "Latest tag: $LATEST_TAG"
-        echo "Base version: $BASE_VERSION" 
-        echo "Injecting dev version: $DEV_VERSION"
-        
-        # Update all packages to use the dev version
-        sed -i "s/version = \"0.0.0\"/version = \"$DEV_VERSION\"/" eventuali-python/pyproject.toml
-        sed -i "s/version = \"0.0.0\"/version = \"$DEV_VERSION\"/" eventuali-api-server/pyproject.toml
-        sed -i "s/version = \"0.0.0\"/version = \"$DEV_VERSION\"/" eventuali-mcp-server/pyproject.toml
-        
-        echo "Updated versions:"
-        grep "version = " eventuali-python/pyproject.toml eventuali-api-server/pyproject.toml eventuali-mcp-server/pyproject.toml
-        
-    - name: Upload modified source for builds
-      uses: actions/upload-artifact@v4
-      with:
-        name: source-with-dev-versions
-        path: .
-
-  # Build packages with dev versions for TestPyPI
-  build-for-testpypi:
-    name: Build packages with dev versions
-    needs: [inject-dev-versions]
-    runs-on: ubuntu-latest
-    steps:
-    - name: Download modified source
-      uses: actions/download-artifact@v4
-      with:
-        name: source-with-dev-versions
-        path: .
-        
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
 
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
 
-    - name: Install Protocol Buffers and OpenSSL
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y protobuf-compiler libssl-dev pkg-config
-
     - name: Install UV
       run: pip install uv
 
-    - name: Install maturin
+    - name: Set the version
+      run: uv run --no-project python scripts/set_version.py ${{ needs.version.outputs.arguments }}
+
+    - name: Build packages
       run: |
-        uv tool install maturin
-        echo "$HOME/.local/bin" >> $GITHUB_PATH
+        (cd eventuali-python && uvx maturin sdist --out ../dist)
+        uv build --package eventuali-api-server --out-dir dist
+        uv build --package eventuali-mcp-server --out-dir dist
 
-    - name: Build eventuali wheels
-      working-directory: ./eventuali-python
+    - name: Download the tested wheel
+      uses: actions/download-artifact@v4
+      with:
+        name: dist-wheel-ubuntu-latest
+        path: wheel
+
+    - name: Test source distribution
       run: |
-        uv run maturin build --release --out dist
-      env:
-        OPENSSL_STATIC: 1
-        OPENSSL_VENDORED: 1
-        OPENSSL_NO_VENDOR: 0
-        
-    - name: Build eventuali sdist
-      working-directory: ./eventuali-python
-      run: uv run maturin sdist --out dist
-      env:
-        OPENSSL_STATIC: 1
-        OPENSSL_VENDORED: 1
-        OPENSSL_NO_VENDOR: 0
+        uv venv sdist-env --python 3.12
+        uv pip install --python sdist-env dist/eventuali-*.tar.gz
+        sdist-env/bin/python -c "import eventuali"
 
-    - name: Build API server
-      working-directory: ./eventuali-api-server
-      run: uv build --out-dir dist
+    - name: Test server packages
+      run: |
+        uv venv server-env --python 3.12
+        uv pip install --no-sources --python server-env wheel/*.whl dist/*.whl
+        server-env/bin/python -c "import eventuali_api_server, eventuali_mcp_server.main"
+        server-env/bin/eventuali-api-server --help
 
-    - name: Build MCP server  
-      working-directory: ./eventuali-mcp-server
-      run: uv build --out-dir dist
-
-    - name: Upload all packages for TestPyPI
+    - name: Upload packages
       uses: actions/upload-artifact@v4
       with:
-        name: testpypi-packages
-        path: |
-          eventuali-python/dist
-          eventuali-api-server/dist
-          eventuali-mcp-server/dist
+        name: dist-packages
+        path: dist
+        if-no-files-found: error
 
   # Publish all packages to TestPyPI on every push to master
   publish-to-testpypi:
     name: Publish all packages to TestPyPI
-    needs: [build-for-testpypi]
+    needs: [build, build-packages]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    strategy:
-      matrix:
-        package: [
-          { name: "eventuali", artifacts: "testpypi-packages", url: "https://test.pypi.org/p/eventuali" },
-          { name: "eventuali-api-server", artifacts: "testpypi-packages", url: "https://test.pypi.org/p/eventuali-api-server" },
-          { name: "eventuali-mcp-server", artifacts: "testpypi-packages", url: "https://test.pypi.org/p/eventuali-mcp-server" }
-        ]
+    permissions:
+      id-token: write  # IMPORTANT: mandatory for trusted publishing
     environment:
       name: testpypi
-      url: ${{ matrix.package.url }}
+      url: https://test.pypi.org/p/eventuali
 
     steps:
-    - name: Download TestPyPI packages
+    - name: Download all packages
       uses: actions/download-artifact@v4
       with:
-        name: testpypi-packages
-        path: artifacts/
-        
-    - name: Debug downloaded artifacts
-      run: |
-        echo "Package: ${{ matrix.package.name }}"
-        echo "Working directory: $(pwd)"
-        echo "All content in current directory:"
-        ls -la
-        echo "Artifacts directory contents:"
-        find artifacts/ -type f | head -20
+        pattern: dist-*
+        merge-multiple: true
+        path: dist
 
-    - name: Prepare distribution files
-      run: |
-        mkdir -p dist
-        echo "Copying all packages to dist/:"
-        find artifacts/ \( -name "*.whl" -o -name "*.tar.gz" \) -exec cp {} dist/ \;
-        echo "Final dist/ contents:"
-        ls -la dist/
-        echo "Dist file count: $(ls -1 dist/ | wc -l)"
-
-    - name: Publish ${{ matrix.package.name }} to TestPyPI
+    - name: Publish to TestPyPI
       uses: pypa/gh-action-pypi-publish@release/v1
       with:
         repository-url: https://test.pypi.org/legacy/
-        packages-dir: dist/
 
-  # Inject release versions for PyPI builds
-  inject-release-versions:
-    name: Inject release versions for PyPI
-    runs-on: ubuntu-latest
-    if: github.event_name == 'release' && github.event.action == 'published'
-    steps:
-    - uses: actions/checkout@v4
-    
-    - name: Inject release version numbers
-      run: |
-        # Extract version from the release tag
-        RELEASE_TAG="${{ github.ref_name }}"
-        RELEASE_VERSION=${RELEASE_TAG#v}
-        echo "Release tag: $RELEASE_TAG"
-        echo "Release version: $RELEASE_VERSION"
-        
-        # Update all packages to use the release version
-        sed -i "s/version = \"0.0.0\"/version = \"$RELEASE_VERSION\"/" eventuali-python/pyproject.toml
-        sed -i "s/version = \"0.0.0\"/version = \"$RELEASE_VERSION\"/" eventuali-api-server/pyproject.toml  
-        sed -i "s/version = \"0.0.0\"/version = \"$RELEASE_VERSION\"/" eventuali-mcp-server/pyproject.toml
-        
-        echo "Updated versions:"
-        grep "version = " eventuali-python/pyproject.toml eventuali-api-server/pyproject.toml eventuali-mcp-server/pyproject.toml
-        
-    - name: Upload modified source for builds
-      uses: actions/upload-artifact@v4
-      with:
-        name: source-with-release-versions
-        path: .
-
-  # Build packages with release versions for PyPI
-  build-for-pypi:
-    name: Build packages with release versions
-    needs: [inject-release-versions]
-    runs-on: ubuntu-latest
-    steps:
-    - name: Download modified source
-      uses: actions/download-artifact@v4
-      with:
-        name: source-with-release-versions
-        path: .
-        
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
-
-    - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Install Protocol Buffers and OpenSSL
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y protobuf-compiler libssl-dev pkg-config
-
-    - name: Install UV
-      run: pip install uv
-
-    - name: Install maturin
-      run: |
-        uv tool install maturin
-        echo "$HOME/.local/bin" >> $GITHUB_PATH
-
-    - name: Build eventuali wheels
-      working-directory: ./eventuali-python
-      run: |
-        uv run maturin build --release --out dist
-      env:
-        OPENSSL_STATIC: 1
-        OPENSSL_VENDORED: 1
-        OPENSSL_NO_VENDOR: 0
-        
-    - name: Build eventuali sdist
-      working-directory: ./eventuali-python
-      run: uv run maturin sdist --out dist
-      env:
-        OPENSSL_STATIC: 1
-        OPENSSL_VENDORED: 1
-        OPENSSL_NO_VENDOR: 0
-
-    - name: Build API server
-      working-directory: ./eventuali-api-server
-      run: uv build --out-dir dist
-
-    - name: Build MCP server  
-      working-directory: ./eventuali-mcp-server
-      run: uv build --out-dir dist
-
-    - name: Upload all packages for PyPI
-      uses: actions/upload-artifact@v4
-      with:
-        name: pypi-packages
-        path: |
-          eventuali-python/dist
-          eventuali-api-server/dist
-          eventuali-mcp-server/dist
-
-  # Publish all packages to PyPI on release tags
+  # Publish all packages to PyPI on a GitHub release
   publish-to-pypi:
     name: Publish all packages to PyPI
-    needs: [build-for-pypi]
+    needs: [build, build-packages]
     runs-on: ubuntu-latest
-    if: github.event_name == 'release' && github.event.action == 'published'
-    strategy:
-      matrix:
-        package: [
-          { name: "eventuali", artifacts: "pypi-packages", url: "https://pypi.org/p/eventuali" },
-          { name: "eventuali-api-server", artifacts: "pypi-packages", url: "https://pypi.org/p/eventuali-api-server" },
-          { name: "eventuali-mcp-server", artifacts: "pypi-packages", url: "https://pypi.org/p/eventuali-mcp-server" }
-        ]
+    if: github.event_name == 'release'
+    permissions:
+      id-token: write  # IMPORTANT: mandatory for trusted publishing
     environment:
       name: pypi
-      url: ${{ matrix.package.url }}
+      url: https://pypi.org/p/eventuali
 
     steps:
-    - name: Download PyPI packages
+    - name: Download all packages
       uses: actions/download-artifact@v4
       with:
-        name: pypi-packages
-        path: artifacts/
-        
-    - name: Debug downloaded artifacts
-      run: |
-        echo "Package: ${{ matrix.package.name }}"
-        echo "Working directory: $(pwd)"
-        echo "All content in current directory:"
-        ls -la
-        echo "Artifacts directory contents:"
-        find artifacts/ -type f | head -20
+        pattern: dist-*
+        merge-multiple: true
+        path: dist
 
-    - name: Prepare distribution files
-      run: |
-        mkdir -p dist
-        echo "Copying all packages to dist/:"
-        find artifacts/ \( -name "*.whl" -o -name "*.tar.gz" \) -exec cp {} dist/ \;
-        echo "Final dist/ contents:"
-        ls -la dist/
-        echo "Dist file count: $(ls -1 dist/ | wc -l)"
-
-    - name: Publish ${{ matrix.package.name }} to PyPI
+    - name: Publish to PyPI
       uses: pypa/gh-action-pypi-publish@release/v1
-      with:
-        packages-dir: dist/
-
-  # Build source distribution
-  build-sdist:
-    name: Build source distribution
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v4
-
-    - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Install Protocol Buffers and OpenSSL
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y protobuf-compiler libssl-dev pkg-config
-
-    - name: Install UV and maturin
-      run: |
-        pip install uv
-        uv add maturin
-      working-directory: ./eventuali-python
-
-    - name: Build source distribution
-      working-directory: ./eventuali-python
-      run: uv run maturin sdist --out dist
-      env:
-        OPENSSL_STATIC: 1
-        OPENSSL_VENDORED: 1
-        OPENSSL_NO_VENDOR: 0
-
-    - name: Upload sdist as artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: sdist
-        path: ./eventuali-python/dist
-
-  # Build API Server (Pure Python package)
-  build-api-server:
-    name: Build API Server
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v4
-
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
-
-    - name: Install UV
-      run: pip install uv
-
-    - name: Sync workspace dependencies
-      run: uv sync
-
-    - name: Build API Server
-      working-directory: ./eventuali-api-server
-      run: |
-        # Build wheel and source distribution
-        uv build --out-dir dist
-
-    - name: Test API Server installation
-      working-directory: ./eventuali-api-server
-      run: |
-        uv venv test-env
-        uv pip install dist/*.whl --python test-env
-        source test-env/bin/activate && python -c "import eventuali_api_server; print('✓ API Server package imports successfully')"
-        source test-env/bin/activate && eventuali-api-server --help
-
-    - name: Upload API Server artifacts
-      uses: actions/upload-artifact@v4
-      with:
-        name: api-server-dist
-        path: ./eventuali-api-server/dist
-
-  # Build MCP Server (Pure Python package)
-  build-mcp-server:
-    name: Build MCP Server
-    runs-on: ubuntu-latest
-    needs: [build-api-server]
-    steps:
-    - uses: actions/checkout@v4
-
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
-
-    - name: Install UV
-      run: pip install uv
-
-    - name: Sync workspace dependencies
-      run: uv sync
-
-    - name: Build MCP Server
-      working-directory: ./eventuali-mcp-server
-      run: |
-        # Build wheel and source distribution
-        uv build --out-dir dist
-
-    - name: Download API Server artifacts
-      uses: actions/download-artifact@v4
-      with:
-        name: api-server-dist
-        path: ./api-server-dist
-
-    - name: Test MCP Server installation
-      working-directory: ./eventuali-mcp-server
-      run: |
-        uv venv test-env
-        # Install API server first (workspace dependency)
-        uv pip install ../api-server-dist/*.whl --python test-env
-        # Then install MCP server
-        uv pip install dist/*.whl --python test-env
-        source test-env/bin/activate && python -c "import eventuali_mcp_server; print('✓ MCP Server package imports successfully')"
-        timeout 5s bash -c "source test-env/bin/activate && eventuali-mcp-server" || echo "✓ MCP Server starts correctly"
-
-    - name: Upload MCP Server artifacts
-      uses: actions/upload-artifact@v4
-      with:
-        name: mcp-server-dist
-        path: ./eventuali-mcp-server/dist
