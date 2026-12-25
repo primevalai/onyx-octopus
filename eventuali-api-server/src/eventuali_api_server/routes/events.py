@@ -102,7 +102,14 @@ async def append_event(store: EventStore, event: ServerEvent) -> None:
     if event.timestamp.tzinfo is None:
         event.timestamp = event.timestamp.replace(tzinfo=timezone.utc)
     
-    async with db_manager.write_lock:
+    lock = db_manager.write_lock
+    try:
+        await asyncio.wait_for(lock.acquire(), db_manager.config.database_timeout)
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=503, detail="The event store is busy, try again"
+        )
+    try:
         version = await store.get_aggregate_version(event.aggregate_id) or 0
         for _ in range(MAX_ATTEMPTS):
             log = EventLog(
@@ -114,7 +121,11 @@ async def append_event(store: EventStore, event: ServerEvent) -> None:
             try:
                 return await store.save(log)
             except Exception:
-                newer = await store.load_events(event.aggregate_id, version)
+                try:
+                    newer = await store.load_events(event.aggregate_id, version)
+                except Exception as e:
+                    logger.error(f"Error loading events after a failed save: {e}")
+                    newer = []
                 # The store can fail after it stored the event
                 if str(event.event_id) in [str(e.event_id) for e in newer]:
                     return
@@ -122,6 +133,8 @@ async def append_event(store: EventStore, event: ServerEvent) -> None:
                 if not newer:
                     raise
                 version = newer[-1].aggregate_version
+    finally:
+        lock.release()
 
     raise HTTPException(
         status_code=503,
