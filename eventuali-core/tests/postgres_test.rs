@@ -8,7 +8,7 @@ use uuid::Uuid;
 // EVENTUALI_REQUIRE_POSTGRES to make a missing server a failure too.
 
 const POSTGRES_ADDRESS: &str = "localhost:5432";
-const POSTGRES_URL: &str = "postgresql://eventuali:eventuali@localhost/eventuali_test";
+const POSTGRES_URL: &str = "postgresql://eventuali:eventuali@localhost:5432/eventuali_test";
 
 async fn postgres_is_available() -> bool {
     match tokio::net::TcpStream::connect(POSTGRES_ADDRESS).await {
@@ -90,6 +90,80 @@ async fn test_postgres_failed_setup_changes_nothing() {
     let message = error.expect("setup must fail").to_string();
     assert!(message.contains("aggregate_type"), "unexpected error: {message}");
     assert_eq!(index_count, 0);
+}
+
+#[tokio::test]
+async fn test_postgres_existing_schema_needs_no_write_access() {
+    if !postgres_is_available().await {
+        return; // Skip test
+    }
+    let pool = sqlx::PgPool::connect(POSTGRES_URL).await.unwrap();
+    let (schema, url) = create_empty_schema(&pool).await;
+    let read_only_url = format!("{url}&options[default_transaction_read_only]=on");
+
+    let without_schema = create_event_store(EventStoreConfig::postgres(read_only_url.clone())).await.err();
+    let first_setup = create_event_store(EventStoreConfig::postgres(url)).await.err();
+    let with_schema = create_event_store(EventStoreConfig::postgres(read_only_url)).await.err();
+    drop_schema(&pool, &schema).await;
+
+    let message = without_schema.expect("setup must fail without the schema").to_string();
+    assert!(message.contains("read-only transaction"), "unexpected error: {message}");
+    assert!(first_setup.is_none(), "first setup failed: {first_setup:?}");
+    assert!(with_schema.is_none(), "setup wrote to an existing schema: {with_schema:?}");
+}
+
+#[tokio::test]
+async fn test_postgres_setup_ignores_tables_later_in_the_search_path() {
+    if !postgres_is_available().await {
+        return; // Skip test
+    }
+    let pool = sqlx::PgPool::connect(POSTGRES_URL).await.unwrap();
+    let (other_schema, other_url) = create_empty_schema(&pool).await;
+    let (schema, url) = create_empty_schema(&pool).await;
+
+    let other_setup = create_event_store(EventStoreConfig::postgres(other_url)).await.err();
+    let setup = create_event_store(EventStoreConfig::postgres(format!("{url},{other_schema}"))).await.err();
+    let table_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pg_tables WHERE schemaname = $1")
+        .bind(&schema)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    drop_schema(&pool, &schema).await;
+    drop_schema(&pool, &other_schema).await;
+
+    assert!(other_setup.is_none(), "setup of the other schema failed: {other_setup:?}");
+    assert!(setup.is_none(), "setup failed: {setup:?}");
+    assert_eq!(table_count, 1);
+}
+
+#[tokio::test]
+async fn test_postgres_existing_schema_does_not_wait_for_writers() {
+    if !postgres_is_available().await {
+        return; // Skip test
+    }
+    let pool = sqlx::PgPool::connect(POSTGRES_URL).await.unwrap();
+    let (schema, url) = create_empty_schema(&pool).await;
+    if let Err(error) = create_event_store(EventStoreConfig::postgres(url.clone())).await {
+        drop_schema(&pool, &schema).await;
+        panic!("first setup failed: {error:?}");
+    }
+
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::raw_sql(&format!("LOCK TABLE {schema}.events IN ROW EXCLUSIVE MODE"))
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let second_setup = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        create_event_store(EventStoreConfig::postgres(url)),
+    )
+    .await
+    .map(|result| result.err());
+    writer.rollback().await.unwrap();
+    drop_schema(&pool, &schema).await;
+
+    let error = second_setup.expect("setup waited for an open write transaction");
+    assert!(error.is_none(), "second setup failed: {error:?}");
 }
 
 #[tokio::test]
