@@ -62,8 +62,6 @@ COMMANDS = {
     "replay": [],
     "benchmark": ["--duration", "1"],
     "health": [],
-    "backup": ["--output", "backup.json"],
-    "restore": ["--input", "old.json", "--dry-run"],
     "rollback": ["--to-version", "0.9.0", "--dry-run"],
     "monitor": ["--duration", "1", "--interval", "1"],
 }
@@ -75,8 +73,6 @@ def test_commands_name_only_the_database_type(
 ):
     """Each command names the type of the database and nothing more of the URL."""
     monkeypatch.chdir(tmp_path)
-    old = {"metadata": {"source_database": POSTGRES_URL}, "events": []}
-    (tmp_path / "old.json").write_text(json.dumps(old))
 
     result = run(command, "--database-url", POSTGRES_URL, *COMMANDS[command])
 
@@ -93,33 +89,6 @@ def test_health_names_only_the_type_of_a_slow_database(run, store, monkeypatch):
     result = run("health", "--database-url", POSTGRES_URL)
 
     assert "Slow connection to postgresql" in result.output
-    assert SECRET not in result.output
-
-
-def test_backup_file_names_only_the_database_type(run, store, tmp_path):
-    """A backup file does not hold the URL of its source."""
-    path = tmp_path / "backup.json"
-
-    run("backup", "--database-url", POSTGRES_URL, "--output", str(path))
-
-    assert json.loads(path.read_text())["metadata"]["source_database"] == "postgresql"
-    assert SECRET not in path.read_text()
-
-
-@pytest.mark.parametrize("source, shown", [
-    (POSTGRES_URL, "Source database: postgresql"),
-    (f"postgres://user:{SECRET}@127.0.0.1/events", "Source database: postgresql"),
-    ("sqlite", "Source database: sqlite"),
-    (None, "Source database: unknown"),
-])
-def test_restore_names_only_the_type_of_the_source(run, tmp_path, source, shown):
-    """A backup file of an older version can hold the full URL."""
-    path = tmp_path / "old.json"
-    path.write_text(json.dumps({"metadata": {"source_database": source}, "events": []}))
-
-    result = run("restore", "--input", str(path), "--dry-run")
-
-    assert shown in result.output
     assert SECRET not in result.output
 
 
@@ -215,7 +184,6 @@ def test_no_command_shows_an_error_that_repeats_the_password(
 
     monkeypatch.setattr(cli.EventStore, "create", create)
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "old.json").write_text(json.dumps({"metadata": {}, "events": []}))
     options = [o for o in COMMANDS[command] if o != "--dry-run"]
     if command == "rollback":
         options.append("--force")
@@ -247,27 +215,6 @@ def test_no_health_check_shows_an_error_that_repeats_the_password(
     result = run("health", "--verbose", "--database-url", POSTGRES_URL)
 
     assert "repeats a part of the connection string" in result.output
-    assert SECRET not in result.output
-
-
-def test_restore_does_not_show_an_aggregate_error_with_the_password(
-    run, store, tmp_path, monkeypatch
-):
-    """The warning about one aggregate does not repeat the password."""
-    real_print = cli.print_info
-
-    def print_info(message):
-        if message.startswith("Restored"):
-            raise RuntimeError(f"bad value {SECRET}")
-        real_print(message)
-
-    monkeypatch.setattr(cli, "print_info", print_info)
-    path = tmp_path / "old.json"
-    path.write_text(json.dumps({"metadata": {}, "events": [{"aggregate_id": "a"}]}))
-
-    result = run("restore", "--input", str(path), "--database-url", POSTGRES_URL)
-
-    assert "Failed to restore aggregate a: the reason repeats" in result.output
     assert SECRET not in result.output
 
 

@@ -75,7 +75,7 @@ Some output can still show a part of the URL:
 - If a password or parameter of an SQLite URL holds a `/`, an error about its folder can show a part of it.
 - If you forget `--database-url` before a URL, or give a URL to another option, the usage error repeats what you typed. The log of a CI job can keep it.
 
-A new backup file holds only the database type. Backup files from version 0.2.2 and older hold the full URL. If you gave such a file or old CLI output to another person, change the database password.
+Backup files from version 0.2.2 and older hold the full URL. If you gave such a file or old CLI output to another person, change the database password.
 
 ## Commands
 
@@ -288,6 +288,14 @@ Benchmark Summary:
 └──────────────────────────┴─────────────────────────┘
 ```
 
+### backup and restore - Do Not Work
+
+`eventuali backup` and `eventuali restore` do not work in this version. Both stop with an error and exit code 1. They do not open the database, read a file or write a file. This also applies to `restore --dry-run`.
+
+Copy the database with the tools of that database, for example `pg_dump` for PostgreSQL or the `.backup` command of the `sqlite3` program for SQLite. Restore the copy into an empty database and check it before you rely on it.
+
+**Backup files from version 0.2.2 and older do not hold your events.** In those versions, `backup` added five demo users (`backup-demo-0` to `backup-demo-4`) to the database and saved only those. `restore` reported success but stored nothing. If you used these commands, make a real copy of the database now. Do this before you remove the demo users.
+
 ## Database Support
 
 The CLI supports multiple database backends:
@@ -356,6 +364,8 @@ eventuali query --from-version 1000 --limit 100 --output json > recent_events.js
 ```
 
 ### Disaster Recovery
+
+First restore the database from a copy that you made with the tools of that database. `eventuali backup` and `eventuali restore` do not work.
 
 ```bash
 # 1. Replay all events to rebuild projections

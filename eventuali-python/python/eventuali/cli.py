@@ -52,9 +52,7 @@ class CliConfig:
         self.config_dir.mkdir(exist_ok=True)
         
     def load_config(self) -> Dict[str, Any]:
-        """Load configuration from file or create default."""
-        self.ensure_config_dir()
-        
+        """Load configuration from file or use the default."""
         if self.config_file.exists():
             try:
                 with open(self.config_file, 'r') as f:
@@ -913,216 +911,38 @@ def health(ctx, database_url, timeout, verbose):
         sys.exit(1)
 
 
-@main.command()
-@click.option('--output', '-o', required=True, help='Output file path for backup')
-@click.option('--database-url', '-d', help='Database URL override')
-@click.option('--format', '-f', default='json', type=click.Choice(['json', 'csv']), help='Output format')
-@click.option('--limit', '-l', help='Limit number of events to backup')
-@click.pass_context
-def backup(ctx, output, database_url, format, limit):
-    """Create a backup of event store data."""
-    config = ctx.obj['config']
-    db_url = database_url or config.get('database_url', 'sqlite://:memory:')
-    
-    print_info(f"Creating backup from: {describe_database(db_url)}")
-    print_info(f"Output file: {output}")
-    print_info(f"Format: {format}")
-    
-    async def _backup():
-        try:
-            event_store = await EventStore.create(db_url)
-            
-            # Get all events (simplified approach - in production this would be paginated)
-            # Since we don't have a direct "get all events" method, we'll backup by aggregate type
-            # This is a simplified backup - full implementation would need event streaming
-            
-            backup_data = {
-                'metadata': {
-                    'created_at': datetime.now().isoformat(),
-                    'source_database': describe_database(db_url),
-                    'format_version': '1.0',
-                    'total_events': 0
-                },
-                'events': []
-            }
-            
-            # For demo purposes, create some sample data to backup
-            print_info("Gathering events for backup...")
-            
-            # Create test aggregates to demonstrate backup
-            from .aggregate import User
-            from .event import UserRegistered
-            
-            sample_users = []
-            for i in range(5):
-                user_id = f"backup-demo-{i}"
-                user = User(id=user_id)
-                event = UserRegistered(
-                    aggregate_id=user_id,
-                    email=f"backup{i}@example.com",
-                    name=f"Backup User {i}"
-                )
-                user.apply(event)
-                await event_store.save(user)
-                sample_users.append(user_id)
-            
-            # Now backup the events we just created
-            total_events = 0
-            for user_id in sample_users:
-                events = await event_store.load_events(user_id)
-                for event in events:
-                    event_data = {
-                        'event_id': str(getattr(event, 'event_id', 'unknown')),
-                        'aggregate_id': event.aggregate_id,
-                        'aggregate_type': event.aggregate_type,
-                        'event_type': event.event_type,
-                        'event_version': event.event_version,
-                        'aggregate_version': event.aggregate_version,
-                        'timestamp': event.timestamp.isoformat(),
-                        'data': event.model_dump()
-                    }
-                    backup_data['events'].append(event_data)
-                    total_events += 1
-            
-            backup_data['metadata']['total_events'] = total_events
-            
-            # Write backup file
-            import json
-            import csv
-            from pathlib import Path
-            
-            output_path = Path(output)
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            
-            if format == 'json':
-                # Custom JSON encoder for UUID and datetime objects
-                class CustomJSONEncoder(json.JSONEncoder):
-                    def default(self, obj):
-                        if hasattr(obj, 'isoformat'):
-                            return obj.isoformat()
-                        elif hasattr(obj, '__str__'):
-                            return str(obj)
-                        return super().default(obj)
-                
-                with open(output_path, 'w') as f:
-                    json.dump(backup_data, f, indent=2, cls=CustomJSONEncoder)
-            elif format == 'csv':
-                with open(output_path, 'w', newline='') as f:
-                    writer = csv.DictWriter(f, fieldnames=[
-                        'event_id', 'aggregate_id', 'aggregate_type', 'event_type',
-                        'event_version', 'aggregate_version', 'timestamp'
-                    ])
-                    writer.writeheader()
-                    for event in backup_data['events']:
-                        writer.writerow({
-                            'event_id': event['event_id'],
-                            'aggregate_id': event['aggregate_id'],
-                            'aggregate_type': event['aggregate_type'],
-                            'event_type': event['event_type'],
-                            'event_version': event['event_version'],
-                            'aggregate_version': event['aggregate_version'],
-                            'timestamp': event['timestamp']
-                        })
-            
-            file_size = output_path.stat().st_size
-            print_success(f"Backup completed: {total_events} events backed up")
-            print_info(f"Backup file size: {file_size} bytes")
-            print_success(f"Backup saved to: {output_path.absolute()}")
-            
-            return True
-            
-        except Exception as e:
-            print_error(f"Backup failed: {describe_error(e, db_url)}")
-            return False
-    
-    success = asyncio.run(_backup())
-    if not success:
-        sys.exit(1)
+# Old scripts still give options; the refusal must answer them, not a usage error
+ANY_OPTIONS = {'ignore_unknown_options': True, 'allow_extra_args': True}
 
 
-@main.command()
-@click.option('--input', '-i', required=True, help='Input backup file path')
-@click.option('--database-url', '-d', help='Database URL override')
-@click.option('--dry-run', is_flag=True, help='Show what would be restored without making changes')
-@click.pass_context
-def restore(ctx, input, database_url, dry_run):
-    """Restore event store data from a backup."""
-    config = ctx.obj['config']
-    db_url = database_url or config.get('database_url', 'sqlite://:memory:')
+@main.command(context_settings=ANY_OPTIONS)
+def backup():
+    """
+    This command does not work in this version. It saves nothing.
     
-    print_info(f"Restoring {'(DRY RUN) ' if dry_run else ''}to: {describe_database(db_url)}")
-    print_info(f"Input file: {input}")
+    Copy the database with the tools of that database. Backup files from
+    older versions do not hold your events.
+    """
+    print_error(
+        "'eventuali backup' does not work in this version. Nothing was saved. "
+        "Copy the database with the tools of that database. "
+        "Backup files from older versions do not hold your events."
+    )
+    sys.exit(1)
+
+
+@main.command(context_settings=ANY_OPTIONS)
+def restore():
+    """
+    This command does not work in this version. It restores nothing.
     
-    async def _restore():
-        try:
-            import json
-            from pathlib import Path
-            from datetime import datetime
-            
-            input_path = Path(input)
-            if not input_path.exists():
-                print_error(f"Backup file not found: {input}")
-                return False
-            
-            # Read backup file
-            with open(input_path, 'r') as f:
-                backup_data = json.load(f)
-            
-            # Validate backup format
-            if 'metadata' not in backup_data or 'events' not in backup_data:
-                print_error("Invalid backup file format")
-                return False
-            
-            metadata = backup_data['metadata']
-            events = backup_data['events']
-            
-            print_info(f"Backup created: {metadata.get('created_at')}")
-            print_info(f"Source database: {describe_database(metadata.get('source_database'))}")
-            print_info(f"Total events: {metadata.get('total_events', len(events))}")
-            
-            if dry_run:
-                print_warning("DRY RUN: No changes will be made")
-                print_info(f"Would restore {len(events)} events")
-                return True
-            
-            if not dry_run:
-                event_store = await EventStore.create(db_url)
-                
-                # Restore events (simplified approach)
-                # In production, this would need more sophisticated conflict resolution
-                restored_count = 0
-                
-                print_info("Restoring events...")
-                
-                # Group events by aggregate for restoration
-                aggregates = {}
-                for event_data in events:
-                    agg_id = event_data['aggregate_id']
-                    if agg_id not in aggregates:
-                        aggregates[agg_id] = []
-                    aggregates[agg_id].append(event_data)
-                
-                # Restore each aggregate
-                for agg_id, agg_events in aggregates.items():
-                    try:
-                        # For demo, we'll just count the events
-                        # In production, this would reconstruct and save aggregates
-                        restored_count += len(agg_events)
-                        print_info(f"Restored {len(agg_events)} events for aggregate {agg_id}")
-                    except Exception as e:
-                        print_warning(f"Failed to restore aggregate {agg_id}: {describe_error(e, db_url)}")
-                
-                print_success(f"Restore completed: {restored_count} events restored")
-            
-            return True
-            
-        except Exception as e:
-            print_error(f"Restore failed: {describe_error(e, db_url)}")
-            return False
-    
-    success = asyncio.run(_restore())
-    if not success:
-        sys.exit(1)
+    Copy the database with the tools of that database.
+    """
+    print_error(
+        "'eventuali restore' does not work in this version. Nothing was restored. "
+        "Copy the database with the tools of that database."
+    )
+    sys.exit(1)
 
 
 @main.command()
