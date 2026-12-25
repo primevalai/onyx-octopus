@@ -409,11 +409,12 @@ These commands do not do what their messages, or other parts of this guide, say:
 
 - `replay` replays no events and rebuilds no projection, but reports success.
 - `migrate` runs no migration. It creates missing tables, changes the version in the configuration file, and accepts any version.
-- `rollback` does not change the database. It changes only the version in the configuration file.
+- `rollback` rolls back nothing in the database. It changes the version in the configuration file.
 - `benchmark` leaves test users (`persist-user-<number>` and `load-user-<number>`) in the database. A second run on the same database can fail with a version conflict.
 - `init` leaves the test user `test-init-user` in the database. A second `init` on the same PostgreSQL database fails with a version conflict.
 - `query` with an aggregate ID finds no events, also if they are stored. Without an ID, it shows sample data, not your events.
-- `health` takes the migration status from the configuration file, not from the database. It also creates a missing SQLite file or missing tables, and changes an SQLite file to WAL mode.
+- `health` takes the migration status from the configuration file, not from the database.
+- `health`, `query`, `replay`, `monitor`, and `rollback` without `--dry-run` create a missing SQLite file or missing tables, and change an SQLite file to WAL mode. They delete no events.
 
 ## Integration with CI/CD
 
@@ -456,14 +457,6 @@ ENTRYPOINT ["uv", "run", "eventuali"]
 ```
 
 ## Advanced Configuration
-
-### Environment Variables
-
-The CLI respects these environment variables:
-
-- `EVENTUALI_DATABASE_URL`: Default database URL
-- `EVENTUALI_LOG_LEVEL`: Logging level (DEBUG, INFO, WARNING, ERROR)
-- `EVENTUALI_CONFIG_DIR`: Custom configuration directory
 
 ### Custom Configuration File
 

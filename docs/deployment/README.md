@@ -64,6 +64,10 @@ python -c "import eventuali; print('✅ Eventuali installed')"
 
 ## 🔧 Environment Configuration
 
+**Your application must read these variables.** Eventuali reads none of the `EVENTUALI_` variables in this guide. Pass the database URL to `EventStore.create`.
+
+The `eventuali` CLI does not read them either. It uses `--database-url`, the file given with `--config`, or the saved configuration. Do not rely on these variables, above all not with `eventuali init --force`, which deletes an existing SQLite file with all its events.
+
 ### Development Environment
 
 ```bash
