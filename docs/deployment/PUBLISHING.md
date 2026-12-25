@@ -85,7 +85,7 @@ The project now includes automated CI/CD workflows:
 **📁 `.github/workflows/build-manylinux.yml`**:
 - **Purpose**: Build manylinux wheels for broad Linux compatibility
 - **Targets**: x86_64, aarch64 architectures
-- **Testing**: All Python versions 3.9-3.12
+- **Testing**: Python versions 3.10-3.12
 
 ### Automated Workflow Triggers
 

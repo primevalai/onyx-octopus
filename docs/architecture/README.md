@@ -473,7 +473,7 @@ members = [
 [workspace.dependencies]
 tokio = { version = "1.0", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }
-pyo3 = { version = "0.20", features = ["extension-module"] }
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py39"] }
 ```
 
 **Maturin Integration:**

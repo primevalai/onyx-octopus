@@ -76,7 +76,7 @@ Eventuali is a high-performance event sourcing library that combines Rust's perf
 **Python-Rust Bridge**:
 - `PyEventStore` class exposing Rust functionality
 - `PyEvent` and `PyAggregate` wrapper classes  
-- Async support through `pyo3-asyncio`
+- Async support through `pyo3-async-runtimes`
 - Error handling across language boundaries
 
 #### 3. Python Package (`eventuali-python/python`)
