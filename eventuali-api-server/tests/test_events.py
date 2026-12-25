@@ -92,9 +92,12 @@ async def post_with_limit(kind, event):
     async with httpx.AsyncClient(
         transport=transport, base_url="http://test"
     ) as client:
-        return await asyncio.wait_for(
-            client.post(f"/events/emit/{kind}", json=event), timeout=60
-        )
+        try:
+            return await asyncio.wait_for(
+                client.post(f"/events/emit/{kind}", json=event), timeout=30
+            )
+        except asyncio.TimeoutError:
+            pytest.fail("the request did not end")
 
 
 async def test_emit_reports_a_store_error(config, monkeypatch):
@@ -108,6 +111,38 @@ async def test_emit_reports_a_store_error(config, monkeypatch):
 
     assert response.status_code == 500
     assert response.json() == {"detail": "disk full"}
+
+
+async def test_emit_reports_the_first_of_two_store_errors(config, monkeypatch):
+    """An error of the read after a failed save does not hide the first error."""
+    async def save(aggregate):
+        raise RuntimeError("disk full")
+
+    async def load_events(aggregate_id, from_version=None):
+        raise RuntimeError("load failed")
+
+    store = await db_manager.get_store()
+    monkeypatch.setattr(store, "save", save)
+    monkeypatch.setattr(store, "load_events", load_events)
+
+    response = await post_with_limit("agent", AGENT_EVENT)
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "disk full"}
+
+
+async def test_emit_does_not_wait_without_a_limit(config, monkeypatch):
+    """A request that cannot start to store its event gets a 503."""
+    store = await db_manager.get_store()
+    monkeypatch.setattr(db_manager.config, "database_timeout", 0.1)
+
+    async with db_manager.write_lock:
+        response = await post_with_limit("agent", AGENT_EVENT)
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "The event store is busy, try again"}
+    assert await store.load_events(AGENT_EVENT["aggregate_id"]) == []
+    assert (await post_with_limit("agent", AGENT_EVENT)).status_code == 200
 
 
 async def save_other_event(save):
