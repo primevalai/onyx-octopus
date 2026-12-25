@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose, Engine as _};
 use eventuali_core::security::{
-    random_bytes, EncryptedEventData, EventEncryption, EventSigner, KeyManager, RbacManager, SecurityLevel,
+    random_bytes, AccessDecision, EncryptedEventData, EventEncryption, EventSigner, KeyManager, RbacManager, SecurityLevel,
     SignatureAlgorithm, SignedEvent, SigningKeyManager,
 };
 use eventuali_core::{Event, EventData};
@@ -58,6 +58,64 @@ fn a_new_password_replaces_the_old_one() {
 
     assert!(rbac.authenticate("ann", "new password", None).is_ok());
     assert!(rbac.authenticate("ann", "right password", None).is_err());
+}
+
+#[test]
+fn a_new_password_ends_only_the_sessions_of_that_user() {
+    let (mut rbac, ann) = manager_with_ann();
+    let ben = create_user(&mut rbac, "ben");
+    rbac.set_password(&ben, "password of ben").unwrap();
+    for user_id in [&ann, &ben] {
+        rbac.assign_role_to_user(user_id, "system:employee").unwrap();
+    }
+    let tokens = [
+        rbac.authenticate("ann", "right password", None).unwrap(),
+        rbac.authenticate("ann", "right password", None).unwrap(),
+        rbac.authenticate("ben", "password of ben", None).unwrap(),
+    ];
+    let allowed = |rbac: &mut RbacManager| {
+        tokens.each_ref().map(|token| {
+            matches!(rbac.check_access(token, "events", "read", None), AccessDecision::Allow)
+        })
+    };
+    assert_eq!(allowed(&mut rbac), [true, true, true]);
+
+    rbac.set_password(&ann, "new password").unwrap();
+
+    assert_eq!(allowed(&mut rbac), [false, false, true]);
+}
+
+#[test]
+fn the_audit_log_does_not_contain_passwords() {
+    let (mut rbac, user_id) = manager_with_ann();
+    rbac.authenticate("ann", "right password", None).unwrap();
+    rbac.authenticate("ann", "wrong password", None).unwrap_err();
+    rbac.set_password(&user_id, "new password").unwrap();
+
+    let entries = rbac.get_audit_trail(None);
+    let log = format!("{entries:?}");
+
+    assert!(entries.len() >= 5, "{log}");
+    let mut found = vec!["right password", "wrong password", "new password"];
+    found.retain(|password| log.contains(password));
+    assert_eq!(found, Vec::<&str>::new());
+}
+
+#[test]
+fn generated_keys_differ() {
+    let encryption_keys = [(); 2].map(|_| KeyManager::generate_key("key".to_string()).unwrap().key_data);
+    let signing_keys = [SignatureAlgorithm::HmacSha256, SignatureAlgorithm::HmacSha512].map(|algorithm| {
+        [(); 2].map(|_| {
+            SigningKeyManager::generate_key("key".to_string(), algorithm.clone()).unwrap().key_data
+        })
+    });
+
+    let differ = [
+        encryption_keys[0] != encryption_keys[1],
+        signing_keys[0][0] != signing_keys[0][1],
+        signing_keys[1][0] != signing_keys[1][1],
+    ];
+    assert_eq!(differ, [true, true, true]);
 }
 
 #[test]
