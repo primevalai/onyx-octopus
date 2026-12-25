@@ -440,7 +440,7 @@ impl PyRbacManager {
             .map_err(map_rust_error_to_python)
     }
 
-    /// Set the password of a user, who cannot log in without one
+    /// Set the password of a user, who cannot log in without one. This ends all sessions of the user.
     pub fn set_password(&mut self, user_id: String, password: String) -> PyResult<()> {
         self.inner
             .set_password(&user_id, &password)
@@ -891,7 +891,8 @@ impl PyAuditManager {
     /// Verify the entry IDs, the timestamps and the order of the audit trail
     ///
     /// Known weakness: the hash does not cover the other fields. A change to the user, the
-    /// action or the outcome of an entry is not detected.
+    /// action or the outcome of an entry is not detected. The hash has no key, so a person who can
+    /// change the entries can also recompute it. The removal of the last entries is not detected.
     pub fn verify_integrity(&self) -> PyIntegrityStatus {
         let status = self.inner.verify_integrity();
         PyIntegrityStatus { inner: status }

@@ -327,7 +327,7 @@ impl RbacManager {
     
     /// Set the password of a user, who cannot log in without one
     ///
-    /// The manager stores an Argon2id hash. It keeps the existing sessions of the user.
+    /// The manager stores an Argon2id hash. It ends all sessions of the user.
     pub fn set_password(&mut self, user_id: &str, password: &str) -> Result<()> {
         if !self.users.contains_key(user_id) {
             return Err(EventualiError::Validation(format!("User {user_id} not found")));
@@ -341,6 +341,7 @@ impl RbacManager {
             .hash_password_with_salt(password.as_bytes(), &random_bytes(16)?)
             .map_err(password_hash_error)?;
         self.password_hashes.insert(user_id.to_string(), hash.to_string());
+        self.sessions.retain(|_, session| session.user_id != user_id);
         
         self.audit_log.push(AuditEntry {
             audit_id: Uuid::new_v4().to_string(),
