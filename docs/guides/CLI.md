@@ -310,6 +310,10 @@ eventuali init --database-url "sqlite://:memory:"
 eventuali init --database-url "sqlite:///path/to/events.db"
 ```
 
+**Do not open the same SQLite file with Python's `sqlite3` module in a process that uses the event store.** Saved events can be lost without an error, or the process can crash. Read the file from another process instead, for example with the `sqlite3` program.
+
+In a test, two processes saved to one file, and each also read it with the `sqlite3` module. In each of 2 of 200 runs, 19 saves that had reported success were missing, and SQLite's integrity check found no fault. When another process read the file, 100 runs lost nothing. Version 0.1.1 has the same fault: 9 of 200 runs lost saves.
+
 ### PostgreSQL
 
 ```bash
