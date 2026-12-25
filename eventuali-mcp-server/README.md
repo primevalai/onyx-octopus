@@ -41,6 +41,8 @@ export START_API_SERVER=false
 eventuali-mcp-server
 ```
 
+The version that the server sends to MCP clients is the version of the `mcp` library. `eventuali_mcp_server.__version__` is the version of this package.
+
 ### Using the Event API Client
 
 ```python

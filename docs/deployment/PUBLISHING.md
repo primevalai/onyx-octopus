@@ -304,7 +304,7 @@ uv run python -c "import eventuali; print('✓ Local build works')"
 
 1. **Setup accounts** on PyPI and TestPyPI
 2. **Configure trusted publishing** in repository settings
-3. **Test workflow** by creating a pre-release
+3. **Test workflow** with a push to master, which publishes to TestPyPI; a GitHub pre-release publishes nothing
 4. **Go live** with v0.1.0 release
 
 After setup, releasing new versions is as simple as creating a GitHub release - just like publishing to npm or NuGet registries.
