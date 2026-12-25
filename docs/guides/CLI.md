@@ -58,8 +58,16 @@ eventuali config --list
 eventuali config --key database_url --value "postgresql://user:pass@localhost/events"
 
 # Get a specific configuration value
-eventuali config --key database_url
+eventuali config --key output_format
 ```
+
+### Passwords in the Database URL
+
+The configuration file keeps the full `database_url`, also after `eventuali init`. If the URL holds a password, let only your own user read the file.
+
+The CLI prints only the database type, not the URL. This is also true for `config --list` and `config --key database_url`. If the reason of a database error repeats the password or a parameter value of the URL, the CLI does not print the reason.
+
+A new backup file holds only the database type. Backup files from version 0.2.2 and older hold the full URL. If you gave such a file or old CLI output to another person, change the database password.
 
 ## Commands
 
