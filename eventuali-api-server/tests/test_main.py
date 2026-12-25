@@ -1,31 +1,20 @@
 """Tests for the main FastAPI application."""
 
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
 from eventuali_api_server.main import create_app
-from eventuali_api_server.config import APIServerConfig, set_config
 
 
 @pytest.fixture
-def test_app():
-    """Create test FastAPI application."""
-    # Set test configuration
-    config = APIServerConfig(
-        data_dir="test_events",
-        cors_origins=["http://localhost:3000"],
-        log_level="debug"
-    )
-    set_config(config)
-    
-    app = create_app()
-    return app
-
-
-@pytest.fixture
-def client(test_app):
+def client(config):
     """Create test client."""
-    return TestClient(test_app)
+    with TestClient(create_app()) as client:
+        yield client
 
 
 def test_root_endpoint(client):
@@ -48,13 +37,26 @@ def test_root_endpoint(client):
 def test_health_endpoint(client):
     """Test the health check endpoint."""
     response = client.get("/health/")
-    assert response.status_code in [200, 503]  # May fail during testing
+    assert response.status_code == 200
     
     data = response.json()
-    assert "status" in data
+    assert data["status"] == "healthy"
     assert "timestamp" in data
-    assert "api_connected" in data
-    assert "database_connected" in data
+    assert data["api_connected"] is True
+    assert data["database_connected"] is True
+    assert client.get("/health/database").json()["connected"] is True
+
+
+def test_health_endpoint_reports_a_broken_database(client, config):
+    """A database without the events table is unhealthy."""
+    path = Path(config.data_dir) / "events.db"
+    with closing(sqlite3.connect(path)) as database:
+        database.execute("DROP TABLE events")
+    
+    data = client.get("/health/").json()
+    
+    assert data["status"] == "unhealthy"
+    assert data["database_connected"] is False
 
 
 def test_cors_headers(client):
