@@ -5,6 +5,9 @@ members = [
     "eventuali-python"
 ]
 
+[workspace.package]
+rust-version = "1.94.0"
+
 [workspace.dependencies]
 tokio = { version = "1.40", features = ["full"] }
 sqlx = { version = "0.9.1", features = ["runtime-tokio", "tls-rustls", "postgres", "sqlite", "uuid", "chrono", "json"], default-features = false }
