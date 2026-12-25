@@ -310,17 +310,17 @@ def test_init_does_not_show_the_parameters_of_a_file_url(run, tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("name, force", [
-    ("file/events.db", []),
-    ("folder", ["--force"]),
-    ("n" * 300, []),
+    ("hidden-file/events.db", []),
+    ("hidden-folder", ["--force"]),
+    ("hidden" * 50, []),
 ])
 def test_init_does_not_show_the_path_of_a_file_error(
     run, tmp_path, monkeypatch, name, force
 ):
     """A file error gives its reason, without a traceback or the path."""
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "file").touch()
-    (tmp_path / f"folder?key={SECRET}").mkdir()
+    (tmp_path / "hidden-file").touch()
+    (tmp_path / f"hidden-folder?key={SECRET}").mkdir()
 
     result = run("init", "--database-url", f"sqlite://{name}?key={SECRET}", *force)
 
@@ -329,7 +329,7 @@ def test_init_does_not_show_the_path_of_a_file_error(
     assert result.exit_code == 1
     assert "Database initialization failed: " in result.output
     assert "failed: None" not in result.output
-    assert name not in result.output
+    assert "hidden" not in result.output
     assert SECRET not in result.output
 
 
@@ -355,7 +355,9 @@ HIDDEN = "the reason repeats a part of the connection string and is not shown"
     ("postgresql://user:p?w@host/events", "bad value p?w", HIDDEN),
     ("postgresql://user:p@w@host/events", "bad value p@w", HIDDEN),
     ("postgresql://user:pw@host/events?options=a@b", "bad value pw", HIDDEN),
+    ("postgresql://user:p/w@host/events?options=a@b", "bad value p/w", HIDDEN),
     ("postgresql://user:pw@host/a@b", "bad value pw", HIDDEN),
+    ("postgresql://user:p@w@host/events", "permission denied", "permission denied"),
     ("user:pw@host/events", "bad value pw", HIDDEN),
     ("postgresql://host/events", "connection refused", "connection refused"),
     ("postgresql://user@host/events", "connection refused", "connection refused"),
