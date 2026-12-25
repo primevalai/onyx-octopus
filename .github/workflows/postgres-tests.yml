@@ -11,13 +11,21 @@ permissions:
 
 jobs:
   postgres-tests:
-    name: PostgreSQL tests
+    name: PostgreSQL ${{ matrix.version }} tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - version: "12"
+          image: postgres:12-alpine@sha256:7c8f4870583184ebadf7f17a6513620aac5f365a7938dc6a6911c1d5df2f481a
+        - version: "18"
+          image: postgres:18.1-alpine@sha256:aa6eb304ddb6dd26df23d05db4e5cb05af8951cda3e0dc57731b771e0ef4ab29
 
     services:
       postgres:
-        image: postgres:18.1-alpine@sha256:aa6eb304ddb6dd26df23d05db4e5cb05af8951cda3e0dc57731b771e0ef4ab29
+        image: ${{ matrix.image }}
         env:
           POSTGRES_USER: eventuali
           POSTGRES_PASSWORD: eventuali
