@@ -29,6 +29,9 @@ class DatabaseManager:
                     events_dir = Path(self.config.data_dir)
                     events_dir.mkdir(exist_ok=True)
                     
+                    # Python 3.9 binds a lock to the event loop that creates it
+                    self.write_lock = asyncio.Lock()
+
                     # Create SQLite EventStore
                     db_path = events_dir / "events.db"
                     self._store = await EventStore.create(
@@ -219,7 +222,7 @@ class DatabaseManager:
             store = await self.get_store()
             # Try a simple query to verify connection
             await asyncio.wait_for(
-                store.load_events_by_type("system_aggregate", limit=1),
+                store.get_aggregate_version("system"),
                 timeout=5.0
             )
             return True

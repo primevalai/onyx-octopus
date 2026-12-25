@@ -170,7 +170,7 @@ jobs:
         uv pip install --no-sources --python server-env wheel/*.whl dist/*.whl
         server-env/bin/python -c "import eventuali_api_server, eventuali_mcp_server.main"
         server-env/bin/eventuali-api-server --help
-        server-env/bin/python -m pytest eventuali-api-server/tests/test_config.py eventuali-api-server/tests/test_main.py
+        server-env/bin/python -m pytest eventuali-api-server/tests
         server-env/bin/python -m pytest eventuali-mcp-server/tests
 
     - name: Upload packages
