@@ -284,6 +284,40 @@ async def test_a_version_conflict_is_not_an_id_error(url):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("url", BACKENDS, ids=["sqlite", "postgresql"])
+@pytest.mark.parametrize("case", ["other aggregate", "same batch", "version conflict"])
+async def test_a_refused_save_stores_nothing_and_keeps_the_events(url, case):
+    store = await open_store(url)
+    log_class = new_log_class()
+    stored_event = Event()
+    stored_log = log_class()
+    stored_log.apply(stored_event)
+    await store.save(stored_log)
+
+    log = log_class(id=stored_log.id) if case == "version conflict" else log_class()
+    new_event = Event()
+    # A new event is first in the batch, except in the version conflict
+    last_event = {
+        "other aggregate": stored_event.model_copy(),
+        "same batch": new_event,
+        "version conflict": Event(),
+    }[case]
+    if case == "version conflict":
+        error, text = RuntimeError, "concurrency"
+    else:
+        error, text = ValueError, "'event_id'"
+    log.apply(new_event)
+    log.apply(last_event)
+
+    with pytest.raises(error, match=text):
+        await store.save(log)
+
+    events = await store.load_events_by_type(log_class.get_aggregate_type())
+    assert [str(event.event_id) for event in events] == [str(stored_event.event_id)]
+    assert len(log.get_uncommitted_events()) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", BACKENDS, ids=["sqlite", "postgresql"])
 async def test_events_of_a_type_have_the_order_of_their_own_times(url):
     store = await open_store(url)
     log_class = new_log_class()
