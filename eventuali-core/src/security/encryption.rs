@@ -1,10 +1,15 @@
+use super::random_bytes;
 use crate::{EventData, EventualiError, Result};
 use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
+const KEY_LENGTH: usize = 32;
+const NONCE_LENGTH: usize = 12;
+
 /// AES-256-GCM encryption implementation for event data
+///
+/// Each encryption uses a random 12-byte nonce. Encrypt at most 2^32 events with one key.
 pub struct EventEncryption {
     key_manager: KeyManager,
 }
@@ -47,21 +52,15 @@ impl EventEncryption {
         Self { key_manager }
     }
 
-    /// Create a new encryption instance with a single key
+    /// Create a new encryption instance with a single key of 32 bytes
     pub fn with_key(key_id: String, key_data: Vec<u8>) -> Result<Self> {
-        let mut keys = HashMap::new();
-        let encryption_key = EncryptionKey {
-            id: key_id.clone(),
+        let mut key_manager = KeyManager::new();
+        key_manager.add_key(EncryptionKey {
+            id: key_id,
             key_data,
             created_at: chrono::Utc::now(),
             algorithm: EncryptionAlgorithm::Aes256Gcm,
-        };
-        keys.insert(key_id.clone(), encryption_key);
-        
-        let key_manager = KeyManager {
-            keys,
-            default_key_id: key_id,
-        };
+        })?;
         
         Ok(Self::new(key_manager))
     }
@@ -76,8 +75,7 @@ impl EventEncryption {
         let key = self.key_manager.get_key(key_id)?;
         let plaintext = self.serialize_event_data(data)?;
         
-        // Generate random IV (12 bytes for GCM)
-        let iv = self.generate_iv()?;
+        let iv = random_bytes(NONCE_LENGTH)?;
         
         // Encrypt using AES-256-GCM
         let (encrypted_data, tag) = self.encrypt_aes_256_gcm(&plaintext, &key.key_data, &iv)?;
@@ -131,26 +129,6 @@ impl EventEncryption {
         Ok(EventData::Protobuf(bytes.to_vec()))
     }
 
-    /// Generate a random IV for AES-GCM
-    fn generate_iv(&self) -> Result<Vec<u8>> {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        
-        // Generate a 12-byte IV using system time and random data
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| EventualiError::Encryption(format!("Time error: {e}")))?
-            .as_nanos() as u64;
-        
-        let mut iv = Vec::with_capacity(12);
-        iv.extend_from_slice(&timestamp.to_be_bytes());
-        
-        // Add 4 more random bytes using a simple PRNG
-        let random_seed = (timestamp.wrapping_mul(1103515245).wrapping_add(12345)) % (1u64 << 31);
-        iv.extend_from_slice(&(random_seed as u32).to_be_bytes());
-        
-        Ok(iv)
-    }
-
     /// Encrypt data using AES-256-GCM
     fn encrypt_aes_256_gcm(&self, plaintext: &[u8], key: &[u8], iv: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
         use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
@@ -175,6 +153,12 @@ impl EventEncryption {
     fn decrypt_aes_256_gcm(&self, ciphertext: &[u8], key: &[u8], iv: &[u8], tag: &[u8]) -> Result<Vec<u8>> {
         use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
         use aes_gcm::aead::{Aead, generic_array::GenericArray};
+        
+        if iv.len() != NONCE_LENGTH {
+            return Err(EventualiError::Encryption(format!(
+                "AES-256-GCM requires a {NONCE_LENGTH}-byte nonce, got {} bytes", iv.len()
+            )));
+        }
         
         let cipher = Aes256Gcm::new(GenericArray::from_slice(key));
         let nonce = Nonce::from_slice(iv);
@@ -202,7 +186,7 @@ impl KeyManager {
 
     /// Add a key to the manager
     pub fn add_key(&mut self, key: EncryptionKey) -> Result<()> {
-        if key.key_data.len() != 32 {
+        if key.key_data.len() != KEY_LENGTH {
             return Err(EventualiError::Encryption(
                 "AES-256 requires 32-byte keys".to_string()
             ));
@@ -218,7 +202,7 @@ impl KeyManager {
 
     /// Generate a new AES-256 key
     pub fn generate_key(id: String) -> Result<EncryptionKey> {
-        let key_data = Self::generate_random_key()?;
+        let key_data = random_bytes(KEY_LENGTH)?;
         Ok(EncryptionKey {
             id,
             key_data,
@@ -259,34 +243,6 @@ impl KeyManager {
         }
         self.default_key_id = key_id.to_string();
         Ok(())
-    }
-
-    /// Generate a cryptographically secure random 32-byte key
-    fn generate_random_key() -> Result<Vec<u8>> {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        
-        // Use system time as seed for key generation
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| EventualiError::Encryption(format!("Time error: {e}")))?
-            .as_nanos();
-        
-        // Generate key using SHA-256 of timestamp and additional entropy
-        let mut hasher = Sha256::new();
-        hasher.update(timestamp.to_be_bytes());
-        hasher.update(b"eventuali-encryption-key");
-        
-        // Add more entropy from process ID and memory address
-        let pid = std::process::id();
-        hasher.update(pid.to_be_bytes());
-        
-        // Use stack address for additional entropy
-        let stack_var: u64 = 42;
-        let stack_addr = &stack_var as *const u64 as usize;
-        hasher.update(stack_addr.to_be_bytes());
-        
-        let key_hash = hasher.finalize();
-        Ok(key_hash.to_vec())
     }
 }
 

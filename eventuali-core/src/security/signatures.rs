@@ -1,3 +1,4 @@
+use super::random_bytes;
 use crate::{Event, EventualiError, Result};
 use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
@@ -55,21 +56,15 @@ impl EventSigner {
         Self { key_manager }
     }
 
-    /// Create a new signer instance with a single key
+    /// Create a new signer instance with a single key, which must not be empty
     pub fn with_key(key_id: String, key_data: Vec<u8>) -> Result<Self> {
-        let mut keys = HashMap::new();
-        let signing_key = SigningKey {
-            id: key_id.clone(),
+        let mut key_manager = SigningKeyManager::new();
+        key_manager.add_key(SigningKey {
+            id: key_id,
             key_data,
             created_at: chrono::Utc::now(),
             algorithm: SignatureAlgorithm::HmacSha256,
-        };
-        keys.insert(key_id.clone(), signing_key);
-        
-        let key_manager = SigningKeyManager {
-            keys,
-            default_key_id: key_id,
-        };
+        })?;
         
         Ok(Self::new(key_manager))
     }
@@ -261,7 +256,7 @@ impl SigningKeyManager {
 
     /// Generate a new HMAC signing key
     pub fn generate_key(id: String, algorithm: SignatureAlgorithm) -> Result<SigningKey> {
-        let key_data = Self::generate_random_key(algorithm.key_size())?;
+        let key_data = random_bytes(algorithm.key_size())?;
         Ok(SigningKey {
             id,
             key_data,
@@ -313,43 +308,6 @@ impl SigningKeyManager {
     /// List all key IDs
     pub fn list_key_ids(&self) -> Vec<String> {
         self.keys.keys().cloned().collect()
-    }
-
-    /// Generate a cryptographically secure random signing key
-    fn generate_random_key(size: usize) -> Result<Vec<u8>> {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        
-        // Use system time as seed for key generation
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| EventualiError::Configuration(format!("Time error: {e}")))?
-            .as_nanos();
-        
-        // Generate key using multiple SHA-256 rounds for entropy
-        let mut key = Vec::with_capacity(size);
-        let mut current_hash = timestamp.to_be_bytes().to_vec();
-        
-        while key.len() < size {
-            let mut hasher = Sha256::new();
-            hasher.update(&current_hash);
-            hasher.update(b"eventuali-signing-key");
-            hasher.update((key.len() as u64).to_be_bytes());
-            
-            // Add more entropy from process ID and memory address
-            let pid = std::process::id();
-            hasher.update(pid.to_be_bytes());
-            
-            current_hash = hasher.finalize().to_vec();
-            
-            let remaining = size - key.len();
-            if remaining >= current_hash.len() {
-                key.extend_from_slice(&current_hash);
-            } else {
-                key.extend_from_slice(&current_hash[..remaining]);
-            }
-        }
-        
-        Ok(key)
     }
 }
 

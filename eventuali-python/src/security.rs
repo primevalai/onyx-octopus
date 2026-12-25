@@ -2,6 +2,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyList, PyType};
 use pyo3::exceptions::PyRuntimeError;
 use eventuali_core::security::{
+    random_bytes,
     EventEncryption as CoreEventEncryption, KeyManager as CoreKeyManager, 
     EncryptionKey as CoreEncryptionKey, EncryptedEventData as CoreEncryptedEventData,
     EncryptionAlgorithm as CoreEncryptionAlgorithm,
@@ -368,27 +369,7 @@ impl PySecurityUtils {
     #[classmethod]
     #[pyo3(signature = (length=None))]
     pub fn generate_salt<'py>(cls: &Bound<'py, PyType>, length: Option<usize>) -> PyResult<Bound<'py, PyList>> {
-        let len = length.unwrap_or(32);
-        use std::time::{SystemTime, UNIX_EPOCH};
-        
-        // Generate salt using system time and additional entropy
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        
-        let mut salt = Vec::with_capacity(len);
-        let timestamp_bytes = timestamp.to_be_bytes();
-        
-        // Repeat timestamp bytes to fill the salt
-        for i in 0..len {
-            salt.push(timestamp_bytes[i % timestamp_bytes.len()]);
-        }
-        
-        // Add some variation based on index
-        for (i, byte) in salt.iter_mut().enumerate() {
-            *byte = byte.wrapping_add(i as u8);
-        }
+        let salt = random_bytes(length.unwrap_or(32)).map_err(map_rust_error_to_python)?;
         
         // A Vec<u8> would become bytes; callers get a list
         PyList::new(cls.py(), salt)

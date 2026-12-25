@@ -8,6 +8,31 @@ pub mod signatures;
 pub mod retention;
 pub mod vulnerability;
 
+use crate::{EventualiError, Result};
+
+/// Get random bytes from the operating system, for keys, tokens, nonces and salts
+pub fn random_bytes(length: usize) -> Result<Vec<u8>> {
+    let mut bytes = vec![0; length];
+    getrandom::fill(&mut bytes).map_err(random_source_error)?;
+    Ok(bytes)
+}
+
+fn random_source_error(error: getrandom::Error) -> EventualiError {
+    EventualiError::InvalidState(format!("The system gave no random bytes: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_random_source_error() {
+        let error = random_source_error(getrandom::Error::UNSUPPORTED);
+
+        assert!(matches!(error, EventualiError::InvalidState(_)));
+    }
+}
+
 pub use encryption::{
     EventEncryption, KeyManager, EncryptionKey, EncryptedEventData, EncryptionAlgorithm
 };

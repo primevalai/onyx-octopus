@@ -1,4 +1,6 @@
+use super::random_bytes;
 use crate::{EventualiError, Result};
+use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Utc, Duration};
@@ -272,13 +274,17 @@ impl RbacManager {
         self.assign_permission_to_role("system:admin", "audit:read").unwrap();
     }
     
-    /// Create a new user
+    /// Create a new user with a username that no other user has
     pub fn create_user(
         &mut self,
         username: String,
         email: String,
         security_level: SecurityLevel,
     ) -> Result<String> {
+        if self.users.values().any(|user| user.username == username) {
+            return Err(EventualiError::Validation(format!("User {username} already exists")));
+        }
+        
         let user_id = Uuid::new_v4().to_string();
         
         let user = User {
@@ -404,7 +410,7 @@ impl RbacManager {
         // In production, verify password hash
         if self.verify_password(password) {
             let session_id = Uuid::new_v4().to_string();
-            let token = self.generate_session_token(&user_info.0);
+            let token = self.generate_session_token()?;
             
             let session = Session {
                 session_id: session_id.clone(),
@@ -555,15 +561,9 @@ impl RbacManager {
     }
     
     /// Generate session token
-    fn generate_session_token(&self, user_id: &str) -> String {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
-        
-        let mut hasher = DefaultHasher::new();
-        user_id.hash(&mut hasher);
-        Utc::now().timestamp_nanos_opt().unwrap_or_default().hash(&mut hasher);
-        
-        format!("eventuali_token_{:x}", hasher.finish())
+    fn generate_session_token(&self) -> Result<String> {
+        let random_part = general_purpose::URL_SAFE_NO_PAD.encode(random_bytes(32)?);
+        Ok(format!("eventuali_token_{random_part}"))
     }
     
     /// Get session by token

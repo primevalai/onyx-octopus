@@ -116,7 +116,16 @@ pub struct EventMetadata {
     pub causation_id: Option<EventId>,
     pub correlation_id: Option<EventId>,
     pub user_id: Option<String>,
+    #[serde(serialize_with = "serialize_sorted")]
     pub headers: std::collections::HashMap<String, String>,
+}
+
+/// Write the headers in a fixed order, because a signature covers the written bytes
+fn serialize_sorted<S: serde::Serializer>(
+    headers: &std::collections::HashMap<String, String>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(headers.iter().collect::<std::collections::BTreeMap<_, _>>())
 }
 
 impl Event {
