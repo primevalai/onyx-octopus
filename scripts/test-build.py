@@ -158,7 +158,7 @@ except Exception as e:
     print(f"   Size: {wheel_file.stat().st_size / 1024 / 1024:.1f} MB")
     print("\n📋 Next steps:")
     print("1. Publish to TestPyPI: uv run maturin publish --repository testpypi")
-    print("2. Test TestPyPI install: pip install --index-url https://test.pypi.org/simple/ eventuali")
+    print("2. Test TestPyPI install: see 'Test an installation from TestPyPI' in docs/deployment/PUBLISHING.md")
     print("3. Publish to PyPI: uv run maturin publish")
     print("4. Final test: pip install eventuali")
 
