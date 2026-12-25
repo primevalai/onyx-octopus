@@ -6,9 +6,10 @@ use eventuali_core::{
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use uuid::Uuid;
-use chrono::{DateTime, Utc};
-use std::collections::HashMap;
+use chrono::Utc;
+use std::collections::{HashMap, HashSet};
 use crate::event::PyEvent;
+use crate::event_fields::{explain_save_error, field_error, get_text, get_time, get_uuid, get_versions};
 use crate::error::map_rust_error_to_python;
 
 /// Result of an async call that returns `None` to Python; `()` would become an empty tuple
@@ -88,10 +89,11 @@ impl PyEventStore {
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let store_guard = store.lock().await;
             if let Some(ref event_store) = *store_guard {
-                event_store.save_events(events_data)
-                    .await
-                    .map_err(map_rust_error_to_python)?;
-                Ok(NO_RESULT)
+                let versions = get_versions(&events_data);
+                match event_store.save_events(events_data).await {
+                    Ok(()) => Ok(NO_RESULT),
+                    Err(error) => Err(explain_save_error(&**event_store, &versions, error).await),
+                }
             } else {
                 Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
                     "EventStore not initialized"
@@ -199,16 +201,16 @@ impl PyEventStore {
 impl PyEventStore {
     fn convert_py_events_to_rust(&self, py: Python, events: &Bound<'_, PyList>) -> PyResult<Vec<Event>> {
         let mut rust_events = Vec::new();
+        let mut ids = HashSet::new();
         
         for item in events.iter() {
             let py_dict = item.cast::<PyDict>()?;
             
             // Extract fields from Python dict
-            let id_str: String = py_dict.get_item("event_id")?
-                .map(|v| v.extract().unwrap_or_else(|_| Uuid::new_v4().to_string()))
-                .unwrap_or_else(|| Uuid::new_v4().to_string());
-            let id = Uuid::parse_str(&id_str)
-                .map_err(|_| PyErr::new::<pyo3::exceptions::PyValueError, _>("Invalid UUID"))?;
+            let id = get_uuid(py_dict, "event_id")?.unwrap_or_else(Uuid::new_v4);
+            if !ids.insert(id) {
+                return Err(field_error("event_id", "two events of this save have the same ID"));
+            }
             
             let aggregate_id: String = py_dict.get_item("aggregate_id")?
                 .ok_or_else(|| PyErr::new::<pyo3::exceptions::PyKeyError, _>("Missing aggregate_id"))?
@@ -230,15 +232,7 @@ impl PyEventStore {
                 .ok_or_else(|| PyErr::new::<pyo3::exceptions::PyKeyError, _>("Missing aggregate_version"))?
                 .extract()?;
             
-            let timestamp_str: Option<String> = py_dict.get_item("timestamp")?
-                .map(|v| v.extract().unwrap_or_default());
-            let timestamp = if let Some(ts_str) = timestamp_str {
-                DateTime::parse_from_rfc3339(&ts_str)
-                    .map(|dt| dt.with_timezone(&Utc))
-                    .unwrap_or_else(|_| Utc::now())
-            } else {
-                Utc::now()
-            };
+            let timestamp = get_time(py_dict, "timestamp")?.unwrap_or_else(Utc::now);
             
             // Extract event data - build from all non-metadata fields
             let mut data_map = serde_json::Map::new();
@@ -270,7 +264,7 @@ impl PyEventStore {
                 .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e.to_string()))?;
             
             // Extract metadata
-            let metadata = if let Some(meta_dict) = py_dict.get_item("metadata")? {
+            let mut metadata = if let Some(meta_dict) = py_dict.get_item("metadata")? {
                 let causation_id = if let Ok(v) = meta_dict.get_item("causation_id") {
                     if let Ok(s) = v.extract::<String>() {
                         Uuid::parse_str(&s).ok()
@@ -317,6 +311,11 @@ impl PyEventStore {
             } else {
                 EventMetadata::default()
             };
+            
+            // A field of the event wins over the nested entry, which a loaded event also has
+            metadata.causation_id = get_uuid(py_dict, "causation_id")?.or(metadata.causation_id);
+            metadata.correlation_id = get_uuid(py_dict, "correlation_id")?.or(metadata.correlation_id);
+            metadata.user_id = get_text(py_dict, "user_id")?.or(metadata.user_id);
             
             let event = Event {
                 id,

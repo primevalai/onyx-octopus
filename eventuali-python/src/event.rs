@@ -231,16 +231,19 @@ impl PyEvent {
             },
         };
         
-        // Convert metadata
+        // Convert metadata; `Event` reads these fields at the top level
         let metadata_dict = PyDict::new(py);
         if let Some(ref causation_id) = self.inner.metadata.causation_id {
             metadata_dict.set_item("causation_id", causation_id.to_string())?;
+            dict.set_item("causation_id", causation_id.to_string())?;
         }
         if let Some(ref correlation_id) = self.inner.metadata.correlation_id {
             metadata_dict.set_item("correlation_id", correlation_id.to_string())?;
+            dict.set_item("correlation_id", correlation_id.to_string())?;
         }
         if let Some(ref user_id) = self.inner.metadata.user_id {
             metadata_dict.set_item("user_id", user_id)?;
+            dict.set_item("user_id", user_id)?;
         }
         
         let headers_dict = PyDict::new(py);
