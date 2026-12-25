@@ -40,7 +40,7 @@ Complete API documentation for Eventuali's Python interface, generated from actu
 ### Observability
 
 - **[ObservabilityService](observability/service.md)** - Prometheus metrics and tracing
-- **[HealthMonitor](observability/health.md)** - System health monitoring
+- **[HealthMonitor](observability/health.md)** - Health reports; the built-in checks do not test the database or the system
 - **[PerformanceProfiler](observability/profiler.md)** - Performance analysis
 
 ### CLI Interface
