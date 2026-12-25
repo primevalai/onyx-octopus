@@ -1,5 +1,7 @@
 """Eventuali MCP Server - Event sourcing integration for Model Context Protocol."""
 
+from importlib.metadata import version
+
 from .client import EventAPIClient
 from .models import (
     AgentEventRequest,
@@ -17,7 +19,7 @@ from .models import (
     HealthResponse,
 )
 
-__version__ = "0.1.0"
+__version__ = version("eventuali-mcp-server")
 __author__ = "Primeval AI"
 __email__ = "noreply@primevalai.com"
 

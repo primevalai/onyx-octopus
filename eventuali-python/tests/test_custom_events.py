@@ -9,15 +9,8 @@ with additional fields through the event registry system.
 import asyncio
 import pytest
 import pytest_asyncio
-import sys
-import os
 from typing import Dict, Any
 from datetime import datetime, timezone
-
-# Add the python package to the path
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..", "python")
-)
 
 from eventuali import EventStore, Event, Aggregate
 
