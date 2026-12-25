@@ -131,6 +131,23 @@ def test_config_output_hides_a_url_under_another_name(run, tmp_path, args, value
     assert "127.0.0.1" not in result.output
 
 
+@pytest.mark.parametrize("url, shown", [
+    (f"postgres://user:{SECRET}@127.0.0.1/events", "postgresql"),
+    ("sqlite://events.db", "sqlite"),
+    (f"mysql://user:{SECRET}@127.0.0.1/events", "unknown"),
+    (f"user:{SECRET}@127.0.0.1/events", "unknown"),
+    (None, "unknown"),
+])
+def test_config_output_names_each_database_type(run, tmp_path, url, shown):
+    """A URL of an unknown type is not repeated."""
+    (tmp_path / "config.json").write_text(json.dumps({"database_url": url}))
+
+    result = run("config", "--key", "database_url")
+
+    assert f"database_url = {shown}\n" in result.output
+    assert SECRET not in result.output
+
+
 def test_config_output_shows_other_values(run):
     """Only the URL is replaced."""
     assert "output_format = table" in run("config", "--key", "output_format").output
