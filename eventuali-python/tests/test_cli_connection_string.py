@@ -142,6 +142,26 @@ def test_config_output_names_only_the_database_type(run, tmp_path, args):
     assert json.loads(path.read_text())["database_url"] == POSTGRES_URL
 
 
+@pytest.mark.parametrize("args", [
+    ["--verbose", "config", "--list"],
+    ["config", "--list"],
+    ["config", "--key", "DATABASE_URL"],
+    ["config", "--key", "DATABASE_URL", "--value", POSTGRES_URL],
+])
+@pytest.mark.parametrize("value", [POSTGRES_URL, {"main": [POSTGRES_URL]}])
+def test_config_output_hides_a_url_under_another_name(run, tmp_path, args, value):
+    """A URL can stand under a key that the CLI does not know."""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"DATABASE_URL": value}))
+
+    result = run(*args)
+
+    assert result.exit_code == 0
+    assert "DATABASE_URL" in result.output
+    assert SECRET not in result.output
+    assert "127.0.0.1" not in result.output
+
+
 def test_config_output_shows_other_values(run):
     """Only the URL is replaced."""
     assert "output_format = table" in run("config", "--key", "output_format").output
@@ -176,7 +196,10 @@ def test_a_failed_connection_does_not_show_a_changed_value(
     result = run("migrate", "--database-url", url)
 
     assert result.exit_code == 1
-    assert "the database URL is not valid; check its options" in result.output
+    assert (
+        "the driver refuses the database URL or a key file that it names; "
+        "encode special characters in the password"
+    ) in result.output
     assert "error with configuration" not in result.output
     assert "hidden" not in result.output
     assert "secret" not in result.output
@@ -284,3 +307,59 @@ def test_init_does_not_show_the_parameters_of_a_file_url(run, tmp_path, monkeypa
     result = run("init", "--database-url", f"sqlite://events.db?key={SECRET}")
 
     assert SECRET not in result.output
+
+
+@pytest.mark.parametrize("name, force", [
+    ("file/events.db", []),
+    ("folder", ["--force"]),
+    ("n" * 300, []),
+])
+def test_init_does_not_show_the_path_of_a_file_error(
+    run, tmp_path, monkeypatch, name, force
+):
+    """A file error gives its reason, without a traceback or the path."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "file").touch()
+    (tmp_path / f"folder?key={SECRET}").mkdir()
+
+    result = run("init", "--database-url", f"sqlite://{name}?key={SECRET}", *force)
+
+    # Any other exception reaches the user as a traceback
+    assert isinstance(result.exception, SystemExit)
+    assert result.exit_code == 1
+    assert "Database initialization failed: " in result.output
+    assert "failed: None" not in result.output
+    assert name not in result.output
+    assert SECRET not in result.output
+
+
+def test_init_does_not_name_the_folder_that_it_creates(
+    run, store, tmp_path, monkeypatch
+):
+    """The message about a new folder does not repeat its path."""
+    monkeypatch.chdir(tmp_path)
+
+    result = run("init", "--database-url", "sqlite://hidden/events.db")
+
+    assert (tmp_path / "hidden").is_dir()
+    assert "Created the directory of the database file" in result.output
+    assert "hidden" not in result.output
+
+
+HIDDEN = "the reason repeats a part of the connection string and is not shown"
+
+
+@pytest.mark.parametrize("url, reason, shown", [
+    ("postgresql://user:p%40w@host/events", "bad value p%40w", HIDDEN),
+    ("postgresql://user:p%40w@host/events", "bad value p@w", HIDDEN),
+    ("postgresql://user:p?w@host/events", "bad value p?w", HIDDEN),
+    ("postgresql://user:p@w@host/events", "bad value p@w", HIDDEN),
+    ("postgresql://user:pw@host/events?options=a@b", "bad value pw", HIDDEN),
+    ("postgresql://user:pw@host/a@b", "bad value pw", HIDDEN),
+    ("user:pw@host/events", "bad value pw", HIDDEN),
+    ("postgresql://host/events", "connection refused", "connection refused"),
+    ("postgresql://user@host/events", "connection refused", "connection refused"),
+])
+def test_describe_error_hides_only_a_secret(url, reason, shown):
+    """The CLI finds the password in each form of the URL."""
+    assert cli.describe_error(RuntimeError(reason), url) == shown
