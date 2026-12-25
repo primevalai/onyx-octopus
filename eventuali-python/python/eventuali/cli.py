@@ -110,7 +110,9 @@ def describe_error(error: Exception, url: str) -> str:
         pair.partition('=')[2] for pair in rest.partition('?')[2].split('&')
     ]
     text = str(error)
-    if any(s and (s in text or unquote(s) in text) for s in secrets):
+    # The driver decodes, escapes or cuts a value that it does not know
+    repeats_value = "error with configuration: unknown" in text
+    if repeats_value or any(s and (s in text or unquote(s) in text) for s in secrets):
         return "the reason repeats a part of the connection string and is not shown"
     return text
 
