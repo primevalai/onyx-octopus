@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 from uuid import uuid4
@@ -25,6 +26,48 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/events", tags=["events"])
 
 MAX_ATTEMPTS = 10
+MAX_DEPTH = 64
+
+
+def find_input_error(request: EventRequest, text_field: Optional[str]) -> Optional[str]:
+    """Describe the first value of the request that is outside the limits."""
+    if request.timestamp and request.timestamp.tzinfo:
+        try:
+            request.timestamp.astimezone(timezone.utc)
+        except OverflowError:
+            return "timestamp must be in the years 1 to 9999 in UTC"
+
+    if not isinstance(request.attributes.get(text_field), (str, type(None))):
+        return f"{text_field} must be text"
+
+    values = [
+        (value, 0) for value in (
+            request.name, request.aggregate_id, request.causation_id,
+            request.correlation_id, request.attributes
+        )
+    ]
+    while values:
+        value, depth = values.pop()
+        if depth > MAX_DEPTH and isinstance(value, (dict, list)):
+            return f"attributes can have at most {MAX_DEPTH} nested levels"
+        if isinstance(value, dict):
+            values += [(item, depth + 1) for pair in value.items() for item in pair]
+        elif isinstance(value, list):
+            values += [(item, depth + 1) for item in value]
+        elif isinstance(value, int) and not -2**63 <= value < 2**64:
+            return "attributes can hold only integers from -2^63 to 2^64-1"
+        elif isinstance(value, float) and not math.isfinite(value):
+            return "attributes can hold only finite numbers"
+        elif isinstance(value, str) and any("\ud800" <= c <= "\udfff" for c in value):
+            return "text must be valid Unicode"
+    return None
+
+
+def check_input(request: EventRequest, text_field: Optional[str] = None) -> None:
+    """Refuse a request with a value outside the limits."""
+    error = find_input_error(request, text_field)
+    if error:
+        raise HTTPException(status_code=422, detail=error)
 
 
 class ServerEvent(Event):
@@ -164,6 +207,7 @@ async def emit_agent_event(
     store=Depends(get_event_store)
 ) -> EventResponse:
     """Emit an agent event."""
+    check_input(request, "agent_name")
     try:
         event = AgentEvent(
             event_name=request.name,
@@ -197,6 +241,7 @@ async def emit_workflow_event(
     store=Depends(get_event_store)
 ) -> EventResponse:
     """Emit a workflow event."""
+    check_input(request, "user_prompt")
     try:
         event = WorkflowEvent(
             event_name=request.name,
@@ -228,6 +273,7 @@ async def emit_system_event(
     store=Depends(get_event_store)
 ) -> EventResponse:
     """Emit a system event."""
+    check_input(request)
     try:
         event = SystemEvent(
             event_name=request.name,
