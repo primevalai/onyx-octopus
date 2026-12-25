@@ -13,6 +13,7 @@ from typing import Dict, Any, List, Optional, AsyncGenerator
 from mcp.server import FastMCP
 from pydantic import ValidationError
 
+from . import __version__
 from .client import EventAPIClient
 from .models import (
     AgentEventRequest,
@@ -35,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 # Initialize FastMCP server
 mcp = FastMCP("eventuali-mcp")
+# FastMCP has no version argument; without this, clients get the version of mcp
+mcp._mcp_server.version = __version__
 
 # Global API client and event buffer
 api_client: Optional[EventAPIClient] = None

@@ -210,7 +210,7 @@ jobs:
     name: Publish all packages to PyPI
     needs: [build, build-packages]
     runs-on: ubuntu-latest
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && !github.event.release.prerelease
     permissions:
       id-token: write  # IMPORTANT: mandatory for trusted publishing
     environment:
