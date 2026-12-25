@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import datetime
 
 import httpx
 import pytest
@@ -25,7 +26,7 @@ AGENT_EVENT = {
 @pytest.fixture
 def client(config):
     """Create test client."""
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(), raise_server_exceptions=False) as client:
         yield client
 
 
@@ -85,14 +86,25 @@ def test_emit_system_event(client):
     assert event["session_id"] == "session-abc"
 
 
-def test_emit_reports_a_store_error(client, monkeypatch):
+async def post_with_limit(kind, event):
+    """Emit an event; a request that never ends fails the test."""
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test"
+    ) as client:
+        return await asyncio.wait_for(
+            client.post(f"/events/emit/{kind}", json=event), timeout=60
+        )
+
+
+async def test_emit_reports_a_store_error(config, monkeypatch):
     """An error of the store that is not a version conflict gives a 500."""
     async def save(aggregate):
         raise RuntimeError("disk full")
 
-    monkeypatch.setattr(db_manager._store, "save", save)
+    monkeypatch.setattr(await db_manager.get_store(), "save", save)
 
-    response = client.post("/events/emit/agent", json=AGENT_EVENT)
+    response = await post_with_limit("agent", AGENT_EVENT)
 
     assert response.status_code == 500
     assert response.json() == {"detail": "disk full"}
@@ -111,11 +123,12 @@ async def save_other_event(save):
 
 
 @pytest.mark.parametrize("other_writer", [False, True])
-def test_emit_accepts_an_event_that_is_stored_before_an_error(
-    client, monkeypatch, other_writer
+async def test_emit_accepts_an_event_that_is_stored_before_an_error(
+    config, monkeypatch, other_writer
 ):
     """A lost answer of the store does not turn a stored event into an error."""
-    real_save = db_manager._store.save
+    store = await db_manager.get_store()
+    real_save = store.save
 
     async def save(aggregate):
         await real_save(aggregate)
@@ -123,19 +136,22 @@ def test_emit_accepts_an_event_that_is_stored_before_an_error(
             await save_other_event(real_save)
         raise RuntimeError("connection lost")
 
-    monkeypatch.setattr(db_manager._store, "save", save)
+    monkeypatch.setattr(store, "save", save)
 
-    body = emit(client, "agent", AGENT_EVENT)
+    response = await post_with_limit("agent", AGENT_EVENT)
 
-    events = client.get("/events/").json()["events"]
-    assert [e["event_id"] for e in events].count(body["event_id"]) == 1
-    assert len(events) == 1 + other_writer
+    assert response.status_code == 200, response.text
+    events = await store.load_events(AGENT_EVENT["aggregate_id"])
+    ids = [str(event.event_id) for event in events]
+    assert ids.count(response.json()["event_id"]) == 1
+    assert len(ids) == 1 + other_writer
 
 
 @pytest.mark.parametrize("kind", ["agent", "workflow", "system"])
-def test_emit_stops_when_other_writers_always_win(client, monkeypatch, kind):
+async def test_emit_stops_when_other_writers_always_win(config, monkeypatch, kind):
     """A request that loses each version gets a 503 after ten attempts."""
-    real_save = db_manager._store.save
+    store = await db_manager.get_store()
+    real_save = store.save
     attempts = []
 
     async def save(aggregate):
@@ -144,9 +160,9 @@ def test_emit_stops_when_other_writers_always_win(client, monkeypatch, kind):
             await save_other_event(real_save)
         raise RuntimeError("version conflict")
 
-    monkeypatch.setattr(db_manager._store, "save", save)
+    monkeypatch.setattr(store, "save", save)
 
-    response = client.post(f"/events/emit/{kind}", json=AGENT_EVENT)
+    response = await post_with_limit(kind, AGENT_EVENT)
 
     assert response.status_code == 503
     assert response.json() == {"detail": "Too many writers for this aggregate, try again"}
@@ -164,6 +180,114 @@ def test_emit_keeps_the_given_timestamp(client, timestamp):
 
     [event] = client.get("/events/").json()["events"]
     assert event["timestamp"].startswith("2025-01-02T03:04:05")
+
+
+def nested(levels, kind):
+    """Build a value with the given number of lists or objects."""
+    value = 1
+    for _ in range(levels):
+        value = [value] if kind is list else {"k": value}
+    return value
+
+
+def post_raw(client, kind, event):
+    """Emit an event with text that an HTTP client refuses to encode."""
+    return client.post(
+        f"/events/emit/{kind}",
+        content=json.dumps(event),
+        headers={"content-type": "application/json"},
+    )
+
+
+TIME = "timestamp must be in the years 1 to 9999 in UTC"
+DEPTH = "attributes can have at most 64 nested levels"
+INTEGER = "attributes can hold only integers from -2^63 to 2^64-1"
+NUMBER = "attributes can hold only finite numbers"
+UNICODE = "text must be valid Unicode"
+
+
+@pytest.mark.parametrize("kind", ["agent", "workflow", "system"])
+@pytest.mark.parametrize("change, detail", [
+    ({"timestamp": "9999-12-31T23:59:59-05:00"}, TIME),
+    ({"timestamp": "0001-01-01T00:00:00+05:00"}, TIME),
+    ({"attributes": {"v": nested(65, list)}}, DEPTH),
+    ({"attributes": {"v": nested(65, dict)}}, DEPTH),
+    ({"attributes": {"v": 2**64}}, INTEGER),
+    ({"attributes": {"v": [-2**63 - 1]}}, INTEGER),
+    ({"attributes": {"v": float("nan")}}, NUMBER),
+    ({"attributes": {"v": float("inf")}}, NUMBER),
+    ({"attributes": {"v": "\ud800"}}, UNICODE),
+    ({"attributes": {"v": {"\ud800": 1}}}, UNICODE),
+    ({"name": "\ud800"}, UNICODE),
+    ({"aggregate_id": "\ud800"}, UNICODE),
+    ({"causation_id": "\ud800"}, UNICODE),
+    ({"correlation_id": "\ud800"}, UNICODE),
+])
+def test_emit_refuses_other_input(client, kind, change, detail):
+    """Input outside the limits gives a 422 and stores nothing."""
+    response = post_raw(client, kind, {**AGENT_EVENT, **change})
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": detail}
+    assert client.get("/events/").json()["events"] == []
+
+
+@pytest.mark.parametrize("value", [5, ["x"], True])
+@pytest.mark.parametrize("kind, field", [
+    ("agent", "agent_name"), ("workflow", "user_prompt")
+])
+def test_emit_refuses_a_name_or_prompt_that_is_not_text(client, kind, field, value):
+    """The name of an agent and the prompt of a workflow are text."""
+    response = post_raw(client, kind, {"name": "n", "attributes": {field: value}})
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": f"{field} must be text"}
+    assert client.get("/events/").json()["events"] == []
+
+
+@pytest.mark.parametrize("kind, field", [
+    ("agent", "agent_name"), ("workflow", "user_prompt")
+])
+def test_emit_accepts_an_empty_name_or_prompt(client, kind, field):
+    """A null name or prompt is stored as it was sent."""
+    emit(client, kind, {"name": "n", "attributes": {field: None}})
+
+    [event] = client.get("/events/").json()["events"]
+    assert event["attributes"] == {field: None}
+
+
+@pytest.mark.parametrize("value", [
+    nested(64, list),
+    nested(64, dict),
+    2**64 - 1,
+    -2**63,
+    1.7976931348623157e308,
+    "\U0001f600",
+    None,
+])
+def test_emit_keeps_the_last_accepted_values(client, value):
+    """A value at a limit is stored and read back without a change."""
+    emit(client, "agent", {**AGENT_EVENT, "attributes": {"v": value}})
+
+    [event] = client.get("/events/").json()["events"]
+    assert event["attributes"] == {"v": value}
+
+
+@pytest.mark.parametrize("timestamp", [
+    "0001-01-01T00:00:00Z",
+    "9999-12-31T23:59:59.999999Z",
+    "0001-01-01T00:00:00-05:00",
+])
+def test_emit_keeps_the_first_and_last_time(client, timestamp):
+    """A time at a limit is stored and read back as the same moment."""
+    emit(client, "agent", {**AGENT_EVENT, "timestamp": timestamp})
+
+    [event] = client.get("/events/").json()["events"]
+    stored, sent = (
+        datetime.fromisoformat(text.replace("Z", "+00:00"))
+        for text in (event["timestamp"], timestamp)
+    )
+    assert stored == sent
 
 
 async def test_concurrent_events_of_one_aggregate_are_all_stored(config, monkeypatch):
