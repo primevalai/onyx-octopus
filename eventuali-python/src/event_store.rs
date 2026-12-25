@@ -65,7 +65,7 @@ impl PyEventStore {
                 EventStoreConfig::sqlite(path)
             } else {
                 return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
-                    format!("Unsupported connection string format: {connection_string}")
+                    "Unsupported connection string format: use postgresql://, postgres:// or sqlite://"
                 ));
             };
 

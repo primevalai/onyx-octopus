@@ -1,11 +1,13 @@
-//! Health monitoring and check system for production deployments
+//! Health reports that combine the results of health checkers
 //!
-//! This module provides comprehensive health monitoring capabilities including:
-//! - Component-level health checks (Database, EventStore, Streaming, etc.)
-//! - System-level health metrics (CPU, Memory, Disk, Network)
 //! - Health check aggregation and scoring
-//! - Configurable health check intervals and thresholds
-//! - HTTP endpoints for Kubernetes and Docker integration
+//! - Configurable health check intervals
+//! - Your own checks through [`HealthChecker`]
+//!
+//! The built-in checkers do not test the running system. The database checker
+//! reads only the start of the connection string, the security checker always
+//! reports encryption and RBAC as enabled, and the system metrics are constants.
+//! A healthy report proves nothing about the database.
 
 use crate::error::Result;
 use serde::{Deserialize, Serialize};
@@ -328,6 +330,9 @@ pub trait HealthChecker: Send + Sync {
 }
 
 /// Database health checker
+///
+/// It reads only the start of the connection string and opens no connection.
+/// A healthy result proves nothing about the database.
 pub struct DatabaseHealthChecker {
     connection_string: String,
 }
@@ -351,8 +356,7 @@ impl HealthChecker for DatabaseHealthChecker {
     async fn check(&self) -> Result<HealthCheckResult> {
         let start = Instant::now();
         
-        // Simulate database connectivity check
-        // In real implementation, this would test actual database connection
+        // The string can contain a password: never put it in the result
         let is_sqlite = self.connection_string.starts_with("sqlite:");
         let is_postgres = self.connection_string.starts_with("postgresql:");
         
@@ -363,8 +367,6 @@ impl HealthChecker for DatabaseHealthChecker {
         
         if is_sqlite || is_postgres {
             let mut details = HashMap::new();
-            details.insert("connection_string".to_string(), 
-                          serde_json::Value::String(self.connection_string.clone()));
             details.insert("database_type".to_string(), 
                           serde_json::Value::String(if is_sqlite { "sqlite" } else { "postgresql" }.to_string()));
             
@@ -380,7 +382,7 @@ impl HealthChecker for DatabaseHealthChecker {
             Ok(HealthCheckResult::new(
                 self.name().to_string(),
                 HealthStatus::Unhealthy,
-                format!("Unsupported database type: {}", self.connection_string),
+                "Unsupported database type".to_string(),
             )
             .with_duration(duration_ms)
             .as_critical())
@@ -389,6 +391,8 @@ impl HealthChecker for DatabaseHealthChecker {
 }
 
 /// Event store health checker
+///
+/// It checks nothing: the result is always healthy, with constant details.
 pub struct EventStoreHealthChecker;
 
 #[async_trait::async_trait]
@@ -426,6 +430,8 @@ impl HealthChecker for EventStoreHealthChecker {
 }
 
 /// Streaming health checker
+///
+/// It checks nothing: the result is always healthy, with constant details.
 pub struct StreamingHealthChecker;
 
 #[async_trait::async_trait]
@@ -462,6 +468,8 @@ impl HealthChecker for StreamingHealthChecker {
 }
 
 /// Security health checker
+///
+/// It checks nothing: the result always reports encryption and RBAC as enabled.
 pub struct SecurityHealthChecker;
 
 #[async_trait::async_trait]
@@ -500,6 +508,9 @@ impl HealthChecker for SecurityHealthChecker {
 }
 
 /// Tenancy health checker
+///
+/// It compares only the given number of tenants with a limit, and always
+/// reports the isolation as enabled.
 pub struct TenancyHealthChecker {
     active_tenants: u32,
 }
@@ -728,12 +739,8 @@ impl HealthMonitorService {
         Ok(report)
     }
 
-    /// Collect system metrics (simplified implementation)
+    /// Return constant values; they do not describe the system
     async fn collect_system_metrics() -> SystemMetrics {
-        // In a real implementation, this would collect actual system metrics
-        // using system calls or libraries like sysinfo
-        
-        // Simulate realistic system metrics
         SystemMetrics {
             cpu_usage_percent: 25.5,
             memory_used_bytes: 512 * 1024 * 1024,  // 512MB
