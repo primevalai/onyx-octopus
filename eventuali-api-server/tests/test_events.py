@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from eventuali_api_server.dependencies.database import db_manager
 from eventuali_api_server.main import create_app
+from eventuali_api_server.routes.events import AgentEvent, EventLog
 
 AGENT_EVENT = {
     "name": "agent.started",
@@ -97,6 +98,60 @@ def test_emit_reports_a_store_error(client, monkeypatch):
     assert response.json() == {"detail": "disk full"}
 
 
+async def save_other_event(save):
+    """Store an event of another writer as the next version of the aggregate."""
+    store = db_manager._store
+    log = EventLog(
+        id=AGENT_EVENT["aggregate_id"],
+        version=await store.get_aggregate_version(AGENT_EVENT["aggregate_id"]) or 0,
+        aggregate_type="agent_aggregate",
+    )
+    log.apply(AgentEvent("other", "other-agent", AGENT_EVENT["aggregate_id"]))
+    await save(log)
+
+
+@pytest.mark.parametrize("other_writer", [False, True])
+def test_emit_accepts_an_event_that_is_stored_before_an_error(
+    client, monkeypatch, other_writer
+):
+    """A lost answer of the store does not turn a stored event into an error."""
+    real_save = db_manager._store.save
+
+    async def save(aggregate):
+        await real_save(aggregate)
+        if other_writer:
+            await save_other_event(real_save)
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(db_manager._store, "save", save)
+
+    body = emit(client, "agent", AGENT_EVENT)
+
+    events = client.get("/events/").json()["events"]
+    assert [e["event_id"] for e in events].count(body["event_id"]) == 1
+    assert len(events) == 1 + other_writer
+
+
+def test_emit_stops_when_other_writers_always_win(client, monkeypatch):
+    """A request that loses each version gets a 503 after ten attempts."""
+    real_save = db_manager._store.save
+    attempts = []
+
+    async def save(aggregate):
+        attempts.append(aggregate.version)
+        if len(attempts) <= 20:
+            await save_other_event(real_save)
+        raise RuntimeError("version conflict")
+
+    monkeypatch.setattr(db_manager._store, "save", save)
+
+    response = client.post("/events/emit/agent", json=AGENT_EVENT)
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Too many writers for this aggregate, try again"}
+    assert len(attempts) == 10
+
+
 @pytest.mark.parametrize("timestamp", [
     "2025-01-02T03:04:05Z",
     "2025-01-02T03:04:05",
@@ -110,9 +165,17 @@ def test_emit_keeps_the_given_timestamp(client, timestamp):
     assert event["timestamp"].startswith("2025-01-02T03:04:05")
 
 
-async def test_concurrent_events_of_one_aggregate_are_all_stored(config):
-    """Requests at the same time do not take the same version."""
+async def test_concurrent_events_of_one_aggregate_are_all_stored(config, monkeypatch):
+    """Requests at the same time wait for each other: each needs one save."""
     store = await db_manager.get_store()
+    real_save = store.save
+    saves = []
+
+    async def save(aggregate):
+        saves.append(aggregate)
+        await real_save(aggregate)
+
+    monkeypatch.setattr(store, "save", save)
     transport = httpx.ASGITransport(app=create_app())
     async with httpx.AsyncClient(
         transport=transport, base_url="http://test"
@@ -125,6 +188,7 @@ async def test_concurrent_events_of_one_aggregate_are_all_stored(config):
     assert [r.status_code for r in responses] == [200] * 20
     events = await store.load_events("test-agent-123")
     assert [e.aggregate_version for e in events] == list(range(1, 21))
+    assert len(saves) == 20
 
 
 def test_get_events(client):
