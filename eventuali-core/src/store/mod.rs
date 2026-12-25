@@ -33,11 +33,49 @@ pub mod config;
 pub use traits::{EventStore, EventStoreBackend};
 pub use config::EventStoreConfig;
 
-use crate::{Event, AggregateId, AggregateVersion, Result};
+use crate::{Event, EventData, EventualiError, AggregateId, AggregateVersion, Result};
 use crate::streaming::EventStreamer;
 use async_trait::async_trait;
+use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::Mutex;
+
+/// Columns that a backend needs to read an event
+const EVENT_COLUMNS: &str = "id, aggregate_id, aggregate_type, event_type, event_version, \
+    aggregate_version, event_data, event_data_type, metadata, timestamp";
+
+/// Refuse an event that the store cannot read back, or that comes back with other content.
+///
+/// One such row makes each query fail that returns it.
+fn check_read_back(event: &Event, stored: Result<Event>) -> Result<()> {
+    let stored = stored.map_err(|e| {
+        EventualiError::InvalidEventData(format!("the store cannot read the event back: {e}"))
+    })?;
+    let same_data = match (&event.data, &stored.data) {
+        (EventData::Json(before), EventData::Json(after)) => same_content(before, after),
+        (before, after) => before == after,
+    };
+    if same_data && event.metadata == stored.metadata {
+        Ok(())
+    } else {
+        Err(EventualiError::InvalidEventData("the store changes the content of the event".to_string()))
+    }
+}
+
+/// Compare JSON values, but not numbers: reading can change the last digit of a decimal.
+fn same_content(before: &Value, after: &Value) -> bool {
+    match (before, after) {
+        (Value::Number(_), Value::Number(_)) => true,
+        (Value::Array(before), Value::Array(after)) => {
+            before.len() == after.len() && before.iter().zip(after).all(|(b, a)| same_content(b, a))
+        }
+        (Value::Object(before), Value::Object(after)) => {
+            before.len() == after.len()
+                && before.iter().all(|(key, b)| after.get(key).is_some_and(|a| same_content(b, a)))
+        }
+        _ => before == after,
+    }
+}
 
 /// Core event store implementation with pluggable backends.
 ///
@@ -152,5 +190,29 @@ pub async fn create_event_store(config: EventStoreConfig) -> Result<Box<dyn Even
         _ => Err(EventualiError::Configuration(
             "No database backend features enabled".to_string(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_content;
+    use serde_json::json;
+
+    #[test]
+    fn test_same_content_ignores_only_the_value_of_a_number() {
+        let value = json!({"a": [1.5, "x", null], "b": {"c": true}});
+        assert!(same_content(&value, &json!({"a": [2, "x", null], "b": {"c": true}})));
+        for other in [
+            json!({"a": [1.5, "x"], "b": {"c": true}}),
+            json!({"a": [1.5, "x", null, 1], "b": {"c": true}}),
+            json!({"a": [1.5, "y", null], "b": {"c": true}}),
+            json!({"a": ["1.5", "x", null], "b": {"c": true}}),
+            json!({"a": [1.5, "x", null], "b": {"d": true}}),
+            json!({"a": [1.5, "x", null], "b": {"c": true, "d": 1}}),
+            json!({"a": [1.5, "x", null], "b": {"c": false}}),
+            json!({"a": [1.5, "x", null]}),
+        ] {
+            assert!(!same_content(&value, &other), "{other}");
+        }
     }
 }

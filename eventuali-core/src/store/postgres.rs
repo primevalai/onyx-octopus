@@ -1,5 +1,5 @@
 use crate::{
-    store::{traits::EventStoreBackend, EventStoreConfig},
+    store::{check_read_back, config::validate_table_name, traits::EventStoreBackend, EventStoreConfig, EVENT_COLUMNS},
     Event, EventData, EventMetadata, AggregateId, AggregateVersion, Result, EventualiError,
 };
 use async_trait::async_trait;
@@ -27,15 +27,16 @@ impl PostgreSQLBackend {
                 max_connections,
                 table_name,
             } => {
-                let pool = sqlx::postgres::PgPoolOptions::new()
-                    .max_connections(max_connections.unwrap_or(10))
-                    .connect(connection_string)
-                    .await?;
-
                 let table_name = table_name
                     .as_deref()
                     .unwrap_or("events")
                     .to_string();
+                validate_table_name(&table_name)?;
+
+                let pool = sqlx::postgres::PgPoolOptions::new()
+                    .max_connections(max_connections.unwrap_or(10))
+                    .connect(connection_string)
+                    .await?;
 
                 let backend = Self { pool, table_name };
                 Ok(backend)
@@ -98,12 +99,16 @@ impl PostgreSQLBackend {
             .bind(SCHEMA_SETUP_LOCK)
             .execute(&mut *tx)
             .await?;
-        sqlx::query(&create_events_table).execute(&mut *tx).await?;
+        sqlx::query(sqlx::AssertSqlSafe(create_events_table))
+            .execute(&mut *tx)
+            .await?;
         for column in INDEXED_COLUMNS {
             let create_index = format!(
                 "CREATE INDEX IF NOT EXISTS idx_{table_name}_{column} ON {table_name} ({column})"
             );
-            sqlx::query(&create_index).execute(&mut *tx).await?;
+            sqlx::query(sqlx::AssertSqlSafe(create_index))
+                .execute(&mut *tx)
+                .await?;
         }
         tx.commit().await?;
 
@@ -142,11 +147,12 @@ impl EventStoreBackend for PostgreSQLBackend {
                     id, aggregate_id, aggregate_type, event_type, event_version,
                     aggregate_version, event_data, event_data_type, metadata, timestamp
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                RETURNING {EVENT_COLUMNS}
                 "#,
                 self.table_name
             );
 
-            sqlx::query(&query)
+            let row = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(event.id)
                 .bind(&event.aggregate_id)
                 .bind(&event.aggregate_type)
@@ -157,7 +163,7 @@ impl EventStoreBackend for PostgreSQLBackend {
                 .bind(event_data_type)
                 .bind(&metadata_json)
                 .bind(event.timestamp)
-                .execute(&mut *tx)
+                .fetch_one(&mut *tx)
                 .await
                 .map_err(|e| match e {
                     sqlx::Error::Database(db_err) if db_err.is_unique_violation() => {
@@ -168,6 +174,7 @@ impl EventStoreBackend for PostgreSQLBackend {
                     }
                     _ => EventualiError::Database(e),
                 })?;
+            check_read_back(&event, self.row_to_event(row))?;
         }
 
         tx.commit().await?;
@@ -203,13 +210,13 @@ impl EventStoreBackend for PostgreSQLBackend {
         };
 
         let rows = if let Some(version) = from_version {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(aggregate_id)
                 .bind(version)
                 .fetch_all(&self.pool)
                 .await?
         } else {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(aggregate_id)
                 .fetch_all(&self.pool)
                 .await?
@@ -253,13 +260,13 @@ impl EventStoreBackend for PostgreSQLBackend {
         };
 
         let rows = if let Some(version) = from_version {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(aggregate_type)
                 .bind(version)
                 .fetch_all(&self.pool)
                 .await?
         } else {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(aggregate_type)
                 .fetch_all(&self.pool)
                 .await?
@@ -280,7 +287,7 @@ impl EventStoreBackend for PostgreSQLBackend {
             self.table_name
         );
 
-        let row = sqlx::query(&query)
+        let row = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
             .bind(aggregate_id)
             .fetch_optional(&self.pool)
             .await?;

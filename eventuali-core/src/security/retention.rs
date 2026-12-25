@@ -174,7 +174,11 @@ impl RetentionPolicyManager {
         })
     }
 
-    /// Enforce retention policies on events
+    /// Count the events that the retention policies select
+    ///
+    /// **Known weakness:** this function changes no event. It deletes, anonymizes, archives and
+    /// encrypts nothing, although the result counts the events as if it did. Delete expired data
+    /// in the event store yourself.
     pub async fn enforce_retention(
         &self,
         events: Vec<Event>,

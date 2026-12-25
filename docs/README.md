@@ -34,7 +34,7 @@ Eventuali is a high-performance event sourcing library that combines Rust's perf
 - **Multi-database support** (PostgreSQL, SQLite)
 - **Multi-tenancy** with database-level isolation
 - **Security** with AES-256-GCM encryption
-- **Observability** with OpenTelemetry integration
+- **Observability** with Prometheus metrics and tracing
 - **RBAC** and audit trail compliance
 
 ## 🛠 Development

@@ -9,12 +9,14 @@ including database initialization, migrations, querying, replay, and benchmarkin
 import asyncio
 import json
 import os
+import re
 import sys
 import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import unquote
 
 import click
 from rich.console import Console
@@ -50,9 +52,7 @@ class CliConfig:
         self.config_dir.mkdir(exist_ok=True)
         
     def load_config(self) -> Dict[str, Any]:
-        """Load configuration from file or create default."""
-        self.ensure_config_dir()
-        
+        """Load configuration from file or use the default."""
         if self.config_file.exists():
             try:
                 with open(self.config_file, 'r') as f:
@@ -78,6 +78,46 @@ class CliConfig:
 
 # Global configuration instance
 cli_config = CliConfig()
+
+
+def describe_database(url: Any) -> str:
+    """Name the database type of a URL, which can hold a password."""
+    scheme = str(url).partition('://')[0].lower()
+    if scheme == 'postgres':
+        return 'postgresql'
+    return scheme if scheme in ('postgresql', 'sqlite') else 'unknown'
+
+
+def describe_config(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Copy the configuration with the database type in place of each URL."""
+    return {
+        key: describe_database(value)
+        if key == 'database_url' or '://' in str(value) else value
+        for key, value in config.items()
+    }
+
+
+def describe_error(error: Exception, url: str) -> str:
+    """Give the text of an error, unless it repeats a secret of the URL."""
+    rest = url.partition('://')[2] or url
+    # A password can hold '@' or '/', and so can a parameter after it
+    secrets = [
+        part.rpartition('@')[0].partition(':')[2]
+        for part in (rest, rest.partition('?')[0], re.split('[/?#]', rest)[0])
+    ]
+    secrets += [
+        pair.partition('=')[2] for pair in rest.partition('?')[2].split('&')
+    ]
+    text = str(error)
+    # The driver can decode, escape or cut a value before it repeats it
+    if "error with configuration" in text:
+        return (
+            "the driver refuses the database URL or a key file that it names; "
+            "encode special characters in the password"
+        )
+    if any(s and (s in text or unquote(s) in text) for s in secrets):
+        return "the reason repeats a part of the connection string and is not shown"
+    return text
 
 
 def format_output(data: Any, format_type: str = 'table') -> str:
@@ -143,19 +183,19 @@ def main(ctx, config, verbose):
             sys.exit(1)
     
     if verbose:
-        print_info(f"Using configuration: {ctx.obj['config']}")
+        print_info(f"Using configuration: {describe_config(ctx.obj['config'])}")
 
 
 @main.command()
 @click.option('--database-url', '-d', help='Database URL (e.g., postgresql://user:pass@host/db)')
-@click.option('--force', '-f', is_flag=True, help='Force initialization even if database exists')
+@click.option('--force', '-f', is_flag=True, help='Delete an existing SQLite file with all its events, then create a new one')
 @click.pass_context
 def init(ctx, database_url, force):
     """Initialize a new event store database."""
     config = ctx.obj['config']
     db_url = database_url or config.get('database_url', 'sqlite://:memory:')
     
-    print_info(f"Initializing event store at: {db_url}")
+    print_info(f"Initializing event store at: {describe_database(db_url)}")
     
     # Handle file-based SQLite databases
     if db_url.startswith('sqlite:///') or (db_url.startswith('sqlite://') and not db_url.startswith('sqlite://:memory:')):
@@ -168,21 +208,25 @@ def init(ctx, database_url, force):
             sqlite_path = db_url[9:]
         
         sqlite_file = Path(sqlite_path)
-        print_info(f"Database file path: {sqlite_file.absolute()}")
         
-        # Create parent directories if they don't exist
-        if sqlite_file.parent != sqlite_file.parent.anchor:  # Check if parent is not root
-            sqlite_file.parent.mkdir(parents=True, exist_ok=True)
-            print_info(f"Created directory: {sqlite_file.parent}")
-        
-        # Check if file exists and handle force flag
-        if sqlite_file.exists() and not force:
-            print_error(f"Database file already exists: {sqlite_file}")
-            print_info("Use --force to overwrite existing database")
+        try:
+            # Create parent directories if they don't exist
+            if sqlite_file.parent != sqlite_file.parent.anchor:  # Check if parent is not root
+                sqlite_file.parent.mkdir(parents=True, exist_ok=True)
+                print_info("Created the directory of the database file")
+
+            # Check if file exists and handle force flag
+            if sqlite_file.exists() and not force:
+                print_error("Database file already exists")
+                print_info("--force deletes this file with all its events and replaces the existing database with a new one")
+                sys.exit(1)
+            elif sqlite_file.exists() and force:
+                print_info("Removing existing database file")
+                sqlite_file.unlink()
+        except OSError as e:
+            # The full text of the error repeats the path
+            print_error(f"Database initialization failed: {e.strerror}")
             sys.exit(1)
-        elif sqlite_file.exists() and force:
-            print_info(f"Removing existing database file: {sqlite_file}")
-            sqlite_file.unlink()
     
     async def _init():
         try:
@@ -218,7 +262,7 @@ def init(ctx, database_url, force):
             return True
             
         except Exception as e:
-            print_error(f"Database initialization failed: {e}")
+            print_error(f"Database initialization failed: {describe_error(e, db_url)}")
             return False
     
     success = asyncio.run(_init())
@@ -242,7 +286,7 @@ def migrate(ctx, version, database_url):
         print_error("No database URL configured. Run 'eventuali init' first.")
         sys.exit(1)
     
-    print_info(f"Running migrations to version {target_version} on: {db_url}")
+    print_info(f"Running migrations to version {target_version} on: {describe_database(db_url)}")
     
     async def _migrate():
         try:
@@ -260,7 +304,7 @@ def migrate(ctx, version, database_url):
             return True
             
         except Exception as e:
-            print_error(f"Migration failed: {e}")
+            print_error(f"Migration failed: {describe_error(e, db_url)}")
             return False
     
     success = asyncio.run(_migrate())
@@ -286,7 +330,7 @@ def query(ctx, aggregate_id, from_version, to_version, limit, output, database_u
         print_error("No database URL configured. Run 'eventuali init' first.")
         sys.exit(1)
     
-    print_info(f"Querying events from: {db_url}")
+    print_info(f"Querying events from: {describe_database(db_url)}")
     if aggregate_id:
         print_info(f"Aggregate ID: {aggregate_id}")
     if from_version is not None:
@@ -344,7 +388,7 @@ def query(ctx, aggregate_id, from_version, to_version, limit, output, database_u
             return True
             
         except Exception as e:
-            print_error(f"Query failed: {e}")
+            print_error(f"Query failed: {describe_error(e, db_url)}")
             return False
     
     success = asyncio.run(_query())
@@ -367,7 +411,7 @@ def replay(ctx, projection, from_position, aggregate_id, database_url):
         print_error("No database URL configured. Run 'eventuali init' first.")
         sys.exit(1)
     
-    print_info(f"Replaying events from: {db_url}")
+    print_info(f"Replaying events from: {describe_database(db_url)}")
     if projection:
         print_info(f"Target projection: {projection}")
     if from_position is not None:
@@ -433,7 +477,7 @@ def replay(ctx, projection, from_position, aggregate_id, database_url):
             return True
             
         except Exception as e:
-            print_error(f"Replay failed: {e}")
+            print_error(f"Replay failed: {describe_error(e, db_url)}")
             return False
     
     success = asyncio.run(_replay())
@@ -458,7 +502,7 @@ def benchmark(ctx, duration, events_per_second, operations, output, database_url
     target_eps = events_per_second or int(config.get('benchmark_events_per_second', 1000))
     output_format = output or config.get('output_format', 'table')
     
-    print_info(f"Running benchmarks against: {db_url}")
+    print_info(f"Running benchmarks against: {describe_database(db_url)}")
     print_info(f"Duration: {bench_duration}s, Target: {target_eps} events/sec")
     print_info(f"Operations: {operations}")
     
@@ -646,7 +690,7 @@ def benchmark(ctx, duration, events_per_second, operations, output, database_url
                 
                 summary_table.add_row("Total Events Processed", str(total_events))
                 summary_table.add_row("Average Efficiency", f"{avg_efficiency:.1f}%")
-                summary_table.add_row("Database Backend", db_url.split('://', 1)[0].upper())
+                summary_table.add_row("Database Backend", describe_database(db_url).upper())
                 summary_table.add_row("Benchmark Duration", f"{bench_duration}s")
                 
                 console.print(summary_table)
@@ -657,7 +701,7 @@ def benchmark(ctx, duration, events_per_second, operations, output, database_url
             return True
             
         except Exception as e:
-            print_error(f"Benchmark failed: {e}")
+            print_error(f"Benchmark failed: {describe_error(e, db_url)}")
             return False
     
     success = asyncio.run(_benchmark())
@@ -675,7 +719,7 @@ def health(ctx, database_url, timeout, verbose):
     config = ctx.obj['config']
     db_url = database_url or config.get('database_url', 'sqlite://:memory:')
     
-    print_info(f"Running health checks against: {db_url}")
+    print_info(f"Running health checks against: {describe_database(db_url)}")
     print_info(f"Timeout: {timeout}s")
     
     async def _health_check():
@@ -695,7 +739,7 @@ def health(ctx, database_url, timeout, verbose):
                         'check': 'Database Connectivity',
                         'status': 'HEALTHY',
                         'duration': f"{db_duration:.3f}s",
-                        'details': f"Connected to {db_url}"
+                        'details': f"Connected to {describe_database(db_url)}"
                     })
                     if verbose:
                         print_success(f"✅ HEALTHY ({db_duration:.3f}s)")
@@ -704,7 +748,7 @@ def health(ctx, database_url, timeout, verbose):
                         'check': 'Database Connectivity',
                         'status': 'DEGRADED',
                         'duration': f"{db_duration:.3f}s",
-                        'details': f"Slow connection to {db_url}"
+                        'details': f"Slow connection to {describe_database(db_url)}"
                     })
                     if verbose:
                         print_warning(f"⚠️ DEGRADED ({db_duration:.3f}s)")
@@ -714,10 +758,10 @@ def health(ctx, database_url, timeout, verbose):
                     'check': 'Database Connectivity',
                     'status': 'CRITICAL',
                     'duration': 'FAILED',
-                    'details': str(e)
+                    'details': describe_error(e, db_url)
                 })
                 if verbose:
-                    print_error(f"❌ CRITICAL: {e}")
+                    print_error(f"❌ CRITICAL: {describe_error(e, db_url)}")
                 overall_health = False
                 return False
             
@@ -754,10 +798,10 @@ def health(ctx, database_url, timeout, verbose):
                     'check': 'Configuration Integrity',
                     'status': 'CRITICAL',
                     'duration': 'FAILED',
-                    'details': str(e)
+                    'details': describe_error(e, db_url)
                 })
                 if verbose:
-                    print_error(f"❌ CRITICAL: {e}")
+                    print_error(f"❌ CRITICAL: {describe_error(e, db_url)}")
                 overall_health = False
             
             # 3. Query Performance Check
@@ -793,10 +837,10 @@ def health(ctx, database_url, timeout, verbose):
                     'check': 'Query Performance',
                     'status': 'CRITICAL',
                     'duration': 'FAILED',
-                    'details': str(e)
+                    'details': describe_error(e, db_url)
                 })
                 if verbose:
-                    print_error(f"❌ CRITICAL: {e}")
+                    print_error(f"❌ CRITICAL: {describe_error(e, db_url)}")
                 overall_health = False
             
             # 4. Migration Status Check
@@ -820,10 +864,10 @@ def health(ctx, database_url, timeout, verbose):
                     'check': 'Migration Status',
                     'status': 'CRITICAL',
                     'duration': 'FAILED',
-                    'details': str(e)
+                    'details': describe_error(e, db_url)
                 })
                 if verbose:
-                    print_error(f"❌ CRITICAL: {e}")
+                    print_error(f"❌ CRITICAL: {describe_error(e, db_url)}")
                 overall_health = False
             
             # Display Health Summary
@@ -859,7 +903,7 @@ def health(ctx, database_url, timeout, verbose):
             return overall_health
             
         except Exception as e:
-            print_error(f"Health check failed: {e}")
+            print_error(f"Health check failed: {describe_error(e, db_url)}")
             return False
     
     success = asyncio.run(_health_check())
@@ -867,216 +911,38 @@ def health(ctx, database_url, timeout, verbose):
         sys.exit(1)
 
 
-@main.command()
-@click.option('--output', '-o', required=True, help='Output file path for backup')
-@click.option('--database-url', '-d', help='Database URL override')
-@click.option('--format', '-f', default='json', type=click.Choice(['json', 'csv']), help='Output format')
-@click.option('--limit', '-l', help='Limit number of events to backup')
-@click.pass_context
-def backup(ctx, output, database_url, format, limit):
-    """Create a backup of event store data."""
-    config = ctx.obj['config']
-    db_url = database_url or config.get('database_url', 'sqlite://:memory:')
-    
-    print_info(f"Creating backup from: {db_url}")
-    print_info(f"Output file: {output}")
-    print_info(f"Format: {format}")
-    
-    async def _backup():
-        try:
-            event_store = await EventStore.create(db_url)
-            
-            # Get all events (simplified approach - in production this would be paginated)
-            # Since we don't have a direct "get all events" method, we'll backup by aggregate type
-            # This is a simplified backup - full implementation would need event streaming
-            
-            backup_data = {
-                'metadata': {
-                    'created_at': datetime.now().isoformat(),
-                    'source_database': db_url,
-                    'format_version': '1.0',
-                    'total_events': 0
-                },
-                'events': []
-            }
-            
-            # For demo purposes, create some sample data to backup
-            print_info("Gathering events for backup...")
-            
-            # Create test aggregates to demonstrate backup
-            from .aggregate import User
-            from .event import UserRegistered
-            
-            sample_users = []
-            for i in range(5):
-                user_id = f"backup-demo-{i}"
-                user = User(id=user_id)
-                event = UserRegistered(
-                    aggregate_id=user_id,
-                    email=f"backup{i}@example.com",
-                    name=f"Backup User {i}"
-                )
-                user.apply(event)
-                await event_store.save(user)
-                sample_users.append(user_id)
-            
-            # Now backup the events we just created
-            total_events = 0
-            for user_id in sample_users:
-                events = await event_store.load_events(user_id)
-                for event in events:
-                    event_data = {
-                        'event_id': str(getattr(event, 'event_id', 'unknown')),
-                        'aggregate_id': event.aggregate_id,
-                        'aggregate_type': event.aggregate_type,
-                        'event_type': event.event_type,
-                        'event_version': event.event_version,
-                        'aggregate_version': event.aggregate_version,
-                        'timestamp': event.timestamp.isoformat(),
-                        'data': event.model_dump()
-                    }
-                    backup_data['events'].append(event_data)
-                    total_events += 1
-            
-            backup_data['metadata']['total_events'] = total_events
-            
-            # Write backup file
-            import json
-            import csv
-            from pathlib import Path
-            
-            output_path = Path(output)
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            
-            if format == 'json':
-                # Custom JSON encoder for UUID and datetime objects
-                class CustomJSONEncoder(json.JSONEncoder):
-                    def default(self, obj):
-                        if hasattr(obj, 'isoformat'):
-                            return obj.isoformat()
-                        elif hasattr(obj, '__str__'):
-                            return str(obj)
-                        return super().default(obj)
-                
-                with open(output_path, 'w') as f:
-                    json.dump(backup_data, f, indent=2, cls=CustomJSONEncoder)
-            elif format == 'csv':
-                with open(output_path, 'w', newline='') as f:
-                    writer = csv.DictWriter(f, fieldnames=[
-                        'event_id', 'aggregate_id', 'aggregate_type', 'event_type',
-                        'event_version', 'aggregate_version', 'timestamp'
-                    ])
-                    writer.writeheader()
-                    for event in backup_data['events']:
-                        writer.writerow({
-                            'event_id': event['event_id'],
-                            'aggregate_id': event['aggregate_id'],
-                            'aggregate_type': event['aggregate_type'],
-                            'event_type': event['event_type'],
-                            'event_version': event['event_version'],
-                            'aggregate_version': event['aggregate_version'],
-                            'timestamp': event['timestamp']
-                        })
-            
-            file_size = output_path.stat().st_size
-            print_success(f"Backup completed: {total_events} events backed up")
-            print_info(f"Backup file size: {file_size} bytes")
-            print_success(f"Backup saved to: {output_path.absolute()}")
-            
-            return True
-            
-        except Exception as e:
-            print_error(f"Backup failed: {e}")
-            return False
-    
-    success = asyncio.run(_backup())
-    if not success:
-        sys.exit(1)
+# Old scripts still give options; the refusal must answer them, not a usage error
+ANY_OPTIONS = {'ignore_unknown_options': True, 'allow_extra_args': True}
 
 
-@main.command()
-@click.option('--input', '-i', required=True, help='Input backup file path')
-@click.option('--database-url', '-d', help='Database URL override')
-@click.option('--dry-run', is_flag=True, help='Show what would be restored without making changes')
-@click.pass_context
-def restore(ctx, input, database_url, dry_run):
-    """Restore event store data from a backup."""
-    config = ctx.obj['config']
-    db_url = database_url or config.get('database_url', 'sqlite://:memory:')
+@main.command(context_settings=ANY_OPTIONS)
+def backup():
+    """
+    This command does not work in this version. It saves nothing.
     
-    print_info(f"Restoring {'(DRY RUN) ' if dry_run else ''}to: {db_url}")
-    print_info(f"Input file: {input}")
+    Copy the database with the tools of that database. Backup files from
+    older versions do not hold your events.
+    """
+    print_error(
+        "'eventuali backup' does not work in this version. Nothing was saved. "
+        "Copy the database with the tools of that database. "
+        "Backup files from older versions do not hold your events."
+    )
+    sys.exit(1)
+
+
+@main.command(context_settings=ANY_OPTIONS)
+def restore():
+    """
+    This command does not work in this version. It restores nothing.
     
-    async def _restore():
-        try:
-            import json
-            from pathlib import Path
-            from datetime import datetime
-            
-            input_path = Path(input)
-            if not input_path.exists():
-                print_error(f"Backup file not found: {input}")
-                return False
-            
-            # Read backup file
-            with open(input_path, 'r') as f:
-                backup_data = json.load(f)
-            
-            # Validate backup format
-            if 'metadata' not in backup_data or 'events' not in backup_data:
-                print_error("Invalid backup file format")
-                return False
-            
-            metadata = backup_data['metadata']
-            events = backup_data['events']
-            
-            print_info(f"Backup created: {metadata.get('created_at')}")
-            print_info(f"Source database: {metadata.get('source_database')}")
-            print_info(f"Total events: {metadata.get('total_events', len(events))}")
-            
-            if dry_run:
-                print_warning("DRY RUN: No changes will be made")
-                print_info(f"Would restore {len(events)} events")
-                return True
-            
-            if not dry_run:
-                event_store = await EventStore.create(db_url)
-                
-                # Restore events (simplified approach)
-                # In production, this would need more sophisticated conflict resolution
-                restored_count = 0
-                
-                print_info("Restoring events...")
-                
-                # Group events by aggregate for restoration
-                aggregates = {}
-                for event_data in events:
-                    agg_id = event_data['aggregate_id']
-                    if agg_id not in aggregates:
-                        aggregates[agg_id] = []
-                    aggregates[agg_id].append(event_data)
-                
-                # Restore each aggregate
-                for agg_id, agg_events in aggregates.items():
-                    try:
-                        # For demo, we'll just count the events
-                        # In production, this would reconstruct and save aggregates
-                        restored_count += len(agg_events)
-                        print_info(f"Restored {len(agg_events)} events for aggregate {agg_id}")
-                    except Exception as e:
-                        print_warning(f"Failed to restore aggregate {agg_id}: {e}")
-                
-                print_success(f"Restore completed: {restored_count} events restored")
-            
-            return True
-            
-        except Exception as e:
-            print_error(f"Restore failed: {e}")
-            return False
-    
-    success = asyncio.run(_restore())
-    if not success:
-        sys.exit(1)
+    Copy the database with the tools of that database.
+    """
+    print_error(
+        "'eventuali restore' does not work in this version. Nothing was restored. "
+        "Copy the database with the tools of that database."
+    )
+    sys.exit(1)
 
 
 @main.command()
@@ -1091,7 +957,7 @@ def rollback(ctx, to_version, database_url, dry_run, force):
     db_url = database_url or config.get('database_url', 'sqlite://:memory:')
     current_version = config.get('migration_version', '1.0.0')
     
-    print_info(f"Rolling back {'(DRY RUN) ' if dry_run else ''}database: {db_url}")
+    print_info(f"Rolling back {'(DRY RUN) ' if dry_run else ''}database: {describe_database(db_url)}")
     print_info(f"Current version: {current_version}")
     print_info(f"Target version: {to_version}")
     
@@ -1152,7 +1018,7 @@ def rollback(ctx, to_version, database_url, dry_run, force):
             return True
             
         except Exception as e:
-            print_error(f"Rollback failed: {e}")
+            print_error(f"Rollback failed: {describe_error(e, db_url)}")
             return False
     
     success = asyncio.run(_rollback())
@@ -1170,7 +1036,7 @@ def monitor(ctx, database_url, duration, interval):
     config = ctx.obj['config']
     db_url = database_url or config.get('database_url', 'sqlite://:memory:')
     
-    print_info(f"Monitoring system performance: {db_url}")
+    print_info(f"Monitoring system performance: {describe_database(db_url)}")
     print_info(f"Duration: {duration}s, Interval: {interval}s")
     
     async def _monitor():
@@ -1259,7 +1125,7 @@ def monitor(ctx, database_url, duration, interval):
             return True
             
         except Exception as e:
-            print_error(f"Monitoring failed: {e}")
+            print_error(f"Monitoring failed: {describe_error(e, db_url)}")
             return False
     
     success = asyncio.run(_monitor())
@@ -1283,7 +1149,7 @@ def config(ctx, key, value, list_config):
         config_table.add_column("Setting", style="cyan")
         config_table.add_column("Value", style="green")
         
-        for k, v in current_config.items():
+        for k, v in describe_config(current_config).items():
             config_table.add_row(k, str(v))
         
         console.print(config_table)
@@ -1293,11 +1159,11 @@ def config(ctx, key, value, list_config):
         # Set configuration value
         current_config[key] = value
         cli_config.save_config(current_config)
-        print_success(f"Configuration updated: {key} = {value}")
+        print_success(f"Configuration updated: {key} = {describe_config(current_config)[key]}")
     elif key:
         # Get specific configuration value
         if key in current_config:
-            print_info(f"{key} = {current_config[key]}")
+            print_info(f"{key} = {describe_config(current_config)[key]}")
         else:
             print_error(f"Configuration key '{key}' not found")
     else:

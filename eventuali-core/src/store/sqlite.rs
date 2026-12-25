@@ -1,5 +1,5 @@
 use crate::{
-    store::{traits::EventStoreBackend, EventStoreConfig},
+    store::{check_read_back, config::validate_table_name, traits::EventStoreBackend, EventStoreConfig, EVENT_COLUMNS},
     Event, EventData, EventMetadata, AggregateId, AggregateVersion, Result, EventualiError,
 };
 use async_trait::async_trait;
@@ -23,6 +23,12 @@ impl SQLiteBackend {
                 max_connections,
                 table_name,
             } => {
+                let table_name = table_name
+                    .as_deref()
+                    .unwrap_or("events")
+                    .to_string();
+                validate_table_name(&table_name)?;
+
                 let pool = if database_path == ":memory:" {
                     // For in-memory databases, use the simple connection string
                     sqlx::sqlite::SqlitePoolOptions::new()
@@ -65,11 +71,6 @@ impl SQLiteBackend {
                         .await?
                 };
 
-                let table_name = table_name
-                    .as_deref()
-                    .unwrap_or("events")
-                    .to_string();
-
                 let backend = Self { pool, table_name };
                 Ok(backend)
             }
@@ -111,7 +112,7 @@ impl SQLiteBackend {
             self.table_name, self.table_name
         );
 
-        sqlx::query(&create_events_table)
+        sqlx::query(sqlx::AssertSqlSafe(create_events_table.as_str()))
             .execute(&self.pool)
             .await?;
 
@@ -151,11 +152,12 @@ impl EventStoreBackend for SQLiteBackend {
                     id, aggregate_id, aggregate_type, event_type, event_version,
                     aggregate_version, event_data, event_data_type, metadata, timestamp
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                RETURNING {EVENT_COLUMNS}
                 "#,
                 self.table_name
             );
 
-            sqlx::query(&query)
+            let row = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(event.id.to_string())
                 .bind(&event.aggregate_id)
                 .bind(&event.aggregate_type)
@@ -166,7 +168,7 @@ impl EventStoreBackend for SQLiteBackend {
                 .bind(event_data_type)
                 .bind(&metadata_text)
                 .bind(&timestamp_text)
-                .execute(&mut *tx)
+                .fetch_one(&mut *tx)
                 .await
                 .map_err(|e| match e {
                     sqlx::Error::Database(db_err) if db_err.is_unique_violation() => {
@@ -177,6 +179,7 @@ impl EventStoreBackend for SQLiteBackend {
                     }
                     _ => EventualiError::Database(e),
                 })?;
+            check_read_back(&event, self.row_to_event(row))?;
         }
 
         tx.commit().await?;
@@ -212,13 +215,13 @@ impl EventStoreBackend for SQLiteBackend {
         };
 
         let rows = if let Some(version) = from_version {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(aggregate_id)
                 .bind(version)
                 .fetch_all(&self.pool)
                 .await?
         } else {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(aggregate_id)
                 .fetch_all(&self.pool)
                 .await?
@@ -262,13 +265,13 @@ impl EventStoreBackend for SQLiteBackend {
         };
 
         let rows = if let Some(version) = from_version {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(aggregate_type)
                 .bind(version)
                 .fetch_all(&self.pool)
                 .await?
         } else {
-            sqlx::query(&query)
+            sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
                 .bind(aggregate_type)
                 .fetch_all(&self.pool)
                 .await?
@@ -289,7 +292,7 @@ impl EventStoreBackend for SQLiteBackend {
             self.table_name
         );
 
-        let row = sqlx::query(&query)
+        let row = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
             .bind(aggregate_id)
             .fetch_optional(&self.pool)
             .await?;

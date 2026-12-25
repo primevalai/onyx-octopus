@@ -1,4 +1,5 @@
 use super::{AggregateSnapshot, SnapshotStore, SnapshotConfig, SnapshotCompression};
+use crate::store::config::validate_table_name;
 use crate::{AggregateId, AggregateVersion, Result, EventualiError};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -12,11 +13,11 @@ pub struct SqliteSnapshotStore {
 }
 
 impl SqliteSnapshotStore {
-    pub fn new(pool: SqlitePool, table_name: Option<String>) -> Self {
-        Self {
-            pool,
-            table_name: table_name.unwrap_or_else(|| "aggregate_snapshots".to_string()),
-        }
+    pub fn new(pool: SqlitePool, table_name: Option<String>) -> Result<Self> {
+        let table_name = table_name.unwrap_or_else(|| "aggregate_snapshots".to_string());
+        validate_table_name(&table_name)?;
+
+        Ok(Self { pool, table_name })
     }
 
     pub async fn initialize(&self) -> Result<()> {
@@ -46,7 +47,7 @@ impl SqliteSnapshotStore {
             self.table_name, self.table_name
         );
 
-        sqlx::query(&create_table)
+        sqlx::query(sqlx::AssertSqlSafe(create_table.as_str()))
             .execute(&self.pool)
             .await?;
 
@@ -75,7 +76,7 @@ impl SnapshotStore for SqliteSnapshotStore {
             self.table_name
         );
 
-        sqlx::query(&query)
+        sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
             .bind(snapshot.snapshot_id.to_string())
             .bind(&snapshot.aggregate_id)
             .bind(&snapshot.aggregate_type)
@@ -112,7 +113,7 @@ impl SnapshotStore for SqliteSnapshotStore {
             self.table_name
         );
 
-        let row = sqlx::query(&query)
+        let row = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
             .bind(aggregate_id)
             .fetch_optional(&self.pool)
             .await?;
@@ -135,7 +136,7 @@ impl SnapshotStore for SqliteSnapshotStore {
             self.table_name
         );
 
-        let row = sqlx::query(&query)
+        let row = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
             .bind(snapshot_id.to_string())
             .fetch_optional(&self.pool)
             .await?;
@@ -159,7 +160,7 @@ impl SnapshotStore for SqliteSnapshotStore {
             self.table_name
         );
 
-        let rows = sqlx::query(&query)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
             .bind(aggregate_id)
             .fetch_all(&self.pool)
             .await?;
@@ -175,7 +176,7 @@ impl SnapshotStore for SqliteSnapshotStore {
     async fn delete_snapshot(&self, snapshot_id: Uuid) -> Result<()> {
         let query = format!("DELETE FROM {} WHERE snapshot_id = ?", self.table_name);
 
-        sqlx::query(&query)
+        sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
             .bind(snapshot_id.to_string())
             .execute(&self.pool)
             .await?;
@@ -195,7 +196,7 @@ impl SnapshotStore for SqliteSnapshotStore {
             self.table_name
         );
 
-        let result = sqlx::query(&query)
+        let result = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
             .bind(cutoff_time.to_rfc3339())
             .execute(&self.pool)
             .await?;
@@ -220,7 +221,7 @@ impl SnapshotStore for SqliteSnapshotStore {
             self.table_name
         );
 
-        let row = sqlx::query(&query)
+        let row = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
             .bind(aggregate_id)
             .bind(current_version)
             .fetch_one(&self.pool)

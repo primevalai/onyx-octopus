@@ -177,7 +177,7 @@ eventuali-core/src/
 │   └── quota.rs             # Resource quota management
 ├── observability/
 │   ├── mod.rs               # Observability exports
-│   ├── telemetry.rs         # OpenTelemetry integration
+│   ├── telemetry.rs         # Tracing
 │   ├── metrics.rs           # Prometheus metrics
 │   ├── logging.rs           # Structured logging
 │   ├── correlation.rs       # Correlation ID tracking

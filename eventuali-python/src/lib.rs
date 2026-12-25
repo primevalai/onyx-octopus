@@ -3,6 +3,7 @@ use pyo3::prelude::*;
 
 mod event_store;
 mod event;
+mod event_fields;
 mod aggregate;
 mod error;
 mod streaming;

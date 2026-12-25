@@ -45,7 +45,7 @@ This document tracks the development progress and remaining work for the Eventua
 - [x] Add comprehensive CLI documentation
 - [x] Create CLI usage examples with BFB testing
 - [x] Add health check CLI command
-- [x] Add backup/restore CLI commands
+- [ ] Add backup/restore CLI commands (both commands exist, but they refuse to run because they do not work)
 - [x] Add rollback CLI command
 - [x] Enhance resource monitoring capabilities
 

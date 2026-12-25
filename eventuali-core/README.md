@@ -15,7 +15,7 @@ A high-performance event sourcing library written in Rust, providing the core fo
 - **📸 Snapshots**: Aggregate snapshot support with compression
 - **🔐 Security**: Built-in event encryption and tenant isolation
 - **🏢 Multi-tenancy**: Complete tenant isolation and resource management
-- **📊 Observability**: OpenTelemetry integration with metrics and tracing
+- **📊 Observability**: Prometheus metrics and tracing
 
 ## Quick Start
 
@@ -23,7 +23,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-eventuali-core = "0.1"
+eventuali-core = "0.2"
 ```
 
 ### Basic Usage
@@ -120,13 +120,13 @@ Control which features are compiled:
 
 ```toml
 [dependencies]
-eventuali-core = { version = "0.1", features = ["postgres", "sqlite", "observability"] }
+eventuali-core = { version = "0.2", features = ["postgres", "sqlite", "observability"] }
 ```
 
 Available features:
 - `postgres` - PostgreSQL backend support
 - `sqlite` - SQLite backend support (included by default)
-- `observability` - OpenTelemetry tracing and metrics (included by default)
+- `observability` - Tracing and Prometheus metrics (included by default)
 
 ## Performance
 
@@ -170,13 +170,18 @@ let store = create_event_store(config).await?;
 ### Event Encryption
 
 ```rust
-use eventuali_core::{EventEncryption, KeyManager, EncryptionAlgorithm};
+use eventuali_core::{EventData, EventEncryption, KeyManager};
 
-let key_manager = KeyManager::new();
-let encryption = EventEncryption::new(key_manager, EncryptionAlgorithm::AesGcm);
+let mut key_manager = KeyManager::new();
+key_manager.add_key(KeyManager::generate_key("primary".to_string())?)?;
+let encryption = EventEncryption::new(key_manager);
 
-// Events are automatically encrypted/decrypted
+let data = EventData::Json(serde_json::json!({"name": "Ann"}));
+let encrypted = encryption.encrypt_event_data(&data)?;
+let decrypted = encryption.decrypt_event_data(&encrypted)?;
 ```
+
+The event stores do not encrypt events. Your code must encrypt and decrypt the data.
 
 ### Multi-tenancy
 
@@ -223,7 +228,7 @@ Eventuali Core is designed to integrate seamlessly with:
 - **Python**: Via [eventuali-python](https://pypi.org/project/eventuali/) PyO3 bindings
 - **Web Frameworks**: Axum, Actix, Warp integration examples
 - **Databases**: PostgreSQL 12+, SQLite 3.35+
-- **Observability**: OpenTelemetry, Prometheus, Jaeger
+- **Observability**: Prometheus
 
 ## Contributing
 

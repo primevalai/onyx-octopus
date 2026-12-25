@@ -106,6 +106,7 @@ await store.save(user)
 **Raises:**
 - `OptimisticConcurrencyError` - If aggregate was modified by another process
 - `EventStoreError` - If save operation fails
+- `ValueError` - If an event has an ID that is already stored, or a [field that the store cannot keep](event.md#how-the-store-keeps-these-fields)
 
 **Performance:**
 - **25,000+ saves/sec** typical throughput
@@ -175,7 +176,7 @@ Loads all events for a specific aggregate type.
 - `aggregate_type: str` - The type of aggregate
 - `from_version: Optional[int]` - Optional version to start loading from
 
-**Returns:** List of events ordered by timestamp
+**Returns:** List of events ordered by their own `timestamp`, which can differ from the order of the saves
 
 **Examples:**
 

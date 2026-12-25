@@ -39,8 +39,8 @@ Complete API documentation for Eventuali's Python interface, generated from actu
 
 ### Observability
 
-- **[ObservabilityService](observability/service.md)** - OpenTelemetry integration
-- **[HealthMonitor](observability/health.md)** - System health monitoring
+- **[ObservabilityService](observability/service.md)** - Prometheus metrics and tracing
+- **[HealthMonitor](observability/health.md)** - Health reports; the built-in checks do not test the database or the system
 - **[PerformanceProfiler](observability/profiler.md)** - Performance analysis
 
 ### CLI Interface
@@ -91,22 +91,6 @@ class UserProjection(Projection):
 
 # Start streaming
 await streamer.start()
-```
-
-### Security Pattern
-
-```python
-from eventuali import EventEncryption, KeyManager
-
-# Setup encryption
-key_manager = KeyManager()
-encryption = EventEncryption(key_manager)
-
-# Encrypt events automatically
-encrypted_store = await EventStore.create(
-    connection_string="postgresql://...",
-    encryption=encryption
-)
 ```
 
 ## 📊 Performance Characteristics

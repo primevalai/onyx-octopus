@@ -814,7 +814,7 @@ impl PyHealthMonitorService {
     }
 }
 
-/// HTTP Health Server for Kubernetes integration  
+/// Health reports as JSON text; `start_server` opens no port
 #[pyclass(name = "HealthHttpServer")]
 pub struct PyHealthHttpServer {
     health_service: HealthMonitorService,
@@ -854,8 +854,7 @@ impl PyHealthHttpServer {
         
         *running = true;
         
-        // In a real implementation, this would start an actual HTTP server
-        // For now, we'll simulate it
+        // This prints the text below and opens no port
         println!("Health HTTP server starting on {}:{}", self.bind_address, self.port);
         println!("Health endpoints available:");
         println!("  GET /health - Full health report");

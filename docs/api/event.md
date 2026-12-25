@@ -51,6 +51,15 @@ correlation_id: Optional[UUID]    # ID correlating related events across aggrega
 user_id: Optional[str]           # ID of the user who triggered this event
 ```
 
+### How the Store Keeps These Fields
+
+`EventStore.save` stores `event_id`, `timestamp`, `causation_id`, `correlation_id` and `user_id` with the values of the event:
+
+- A missing or `None` `event_id` or `timestamp` gets a new value.
+- A `timestamp` without a time zone is UTC. A loaded `timestamp` is always in UTC.
+- A value that the store cannot keep gives a `ValueError` that names the field, for example a `correlation_id` that is not a UUID. The store then saves no event of that call.
+- Each `event_id` can be stored only once. A second event with the same ID gives a `ValueError`.
+
 ---
 
 ## Core Methods
