@@ -15,7 +15,7 @@ A high-performance event sourcing library written in Rust, providing the core fo
 - **📸 Snapshots**: Aggregate snapshot support with compression
 - **🔐 Security**: Built-in event encryption and tenant isolation
 - **🏢 Multi-tenancy**: Complete tenant isolation and resource management
-- **📊 Observability**: OpenTelemetry integration with metrics and tracing
+- **📊 Observability**: Prometheus metrics and tracing
 
 ## Quick Start
 
@@ -126,7 +126,7 @@ eventuali-core = { version = "0.1", features = ["postgres", "sqlite", "observabi
 Available features:
 - `postgres` - PostgreSQL backend support
 - `sqlite` - SQLite backend support (included by default)
-- `observability` - OpenTelemetry tracing and metrics (included by default)
+- `observability` - Tracing and Prometheus metrics (included by default)
 
 ## Performance
 
@@ -223,7 +223,7 @@ Eventuali Core is designed to integrate seamlessly with:
 - **Python**: Via [eventuali-python](https://pypi.org/project/eventuali/) PyO3 bindings
 - **Web Frameworks**: Axum, Actix, Warp integration examples
 - **Databases**: PostgreSQL 12+, SQLite 3.35+
-- **Observability**: OpenTelemetry, Prometheus, Jaeger
+- **Observability**: Prometheus
 
 ## Contributing
 
