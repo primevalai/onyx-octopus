@@ -23,7 +23,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-eventuali-core = "0.1"
+eventuali-core = "0.2"
 ```
 
 ### Basic Usage
@@ -120,7 +120,7 @@ Control which features are compiled:
 
 ```toml
 [dependencies]
-eventuali-core = { version = "0.1", features = ["postgres", "sqlite", "observability"] }
+eventuali-core = { version = "0.2", features = ["postgres", "sqlite", "observability"] }
 ```
 
 Available features:
