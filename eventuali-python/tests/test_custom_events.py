@@ -8,6 +8,7 @@ with additional fields through the event registry system.
 
 import asyncio
 import pytest
+import pytest_asyncio
 import sys
 import os
 from typing import Dict, Any
@@ -69,6 +70,18 @@ class TestAggregate(Aggregate):
         """Apply TestEvent events to update state."""
         if isinstance(event, TestEvent):
             self.state = f"processed_{event.custom_field}"
+    
+    def apply_another_test_event(self, event: Event):
+        """Apply AnotherTestEvent events to update state."""
+        self.state = f"processed_{event.agent_name}"
+
+
+@pytest_asyncio.fixture
+async def event_store():
+    """An empty in-memory store, without registered event classes."""
+    EventStore._event_registry.clear()
+    yield await EventStore.create("sqlite://:memory:")
+    EventStore._event_registry.clear()
 
 
 @pytest.mark.asyncio
@@ -280,7 +293,7 @@ async def test_event_type_mismatch_handling(event_store):
     # Register TestEvent for a different event_type
     EventStore.register_event_class("different_type", TestEvent)
     
-    # Create an event with event_type that doesn't match any registration
+    # The store saves the event as "TestEvent", which has no registration
     aggregate = TestAggregate(id="mismatch-test")
     
     event = TestEvent(
@@ -288,9 +301,6 @@ async def test_event_type_mismatch_handling(event_store):
         aggregate_type=aggregate.get_aggregate_type(),
         custom_field="mismatch_test"
     )
-    # Override the event_type to something not registered
-    event.event_type = "unregistered_type"
-    
     aggregate.apply(event)
     await event_store.save(aggregate)
     
@@ -302,7 +312,7 @@ async def test_event_type_mismatch_handling(event_store):
     
     # Should be base Event, not TestEvent
     assert type(loaded_event).__name__ == "Event"
-    assert loaded_event.event_type == "unregistered_type"
+    assert loaded_event.event_type == "TestEvent"
     
     # Custom fields should still be preserved
     event_dict = loaded_event.to_dict()
@@ -313,7 +323,7 @@ async def test_event_type_mismatch_handling(event_store):
 async def test_complex_nested_data_preservation(event_store):
     """Test that complex nested data structures are preserved."""
     
-    EventStore.register_event_class("complex_event", TestEvent)
+    EventStore.register_event_class("TestEvent", TestEvent)
     
     complex_data = {
         "level1": {
