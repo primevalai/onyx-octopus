@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Python wrapper for TenantId
-#[pyclass(name = "TenantId")]
+#[pyclass(name = "TenantId", from_py_object)]
 #[derive(Clone)]
 pub struct PyTenantId {
     inner: CoreTenantId,
@@ -35,7 +35,7 @@ impl PyTenantId {
     }
     
     #[classmethod]
-    fn generate(_cls: &PyType) -> Self {
+    fn generate(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreTenantId::generate(),
         }
@@ -59,7 +59,7 @@ impl PyTenantId {
 }
 
 /// Python wrapper for ResourceLimits
-#[pyclass(name = "ResourceLimits")]
+#[pyclass(name = "ResourceLimits", from_py_object)]
 #[derive(Clone)]
 pub struct PyResourceLimits {
     inner: CoreResourceLimits,
@@ -68,6 +68,7 @@ pub struct PyResourceLimits {
 #[pymethods]
 impl PyResourceLimits {
     #[new]
+    #[pyo3(signature = (max_events_per_day=None, max_storage_mb=None, max_concurrent_streams=None, max_projections=None, max_aggregates=None))]
     fn new(
         max_events_per_day: Option<u64>,
         max_storage_mb: Option<u64>,
@@ -87,7 +88,7 @@ impl PyResourceLimits {
     }
     
     #[classmethod]
-    fn default(_cls: &PyType) -> Self {
+    fn default(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreResourceLimits::default(),
         }
@@ -145,7 +146,7 @@ impl PyResourceLimits {
 }
 
 /// Python wrapper for TenantConfig
-#[pyclass(name = "TenantConfig")]
+#[pyclass(name = "TenantConfig", from_py_object)]
 #[derive(Clone)]
 pub struct PyTenantConfig {
     inner: CoreTenantConfig,
@@ -154,6 +155,7 @@ pub struct PyTenantConfig {
 #[pymethods]
 impl PyTenantConfig {
     #[new]
+    #[pyo3(signature = (isolation_level=None, resource_limits=None, encryption_enabled=None, audit_enabled=None, custom_settings=None))]
     fn new(
         isolation_level: Option<String>,
         resource_limits: Option<PyResourceLimits>,
@@ -180,7 +182,7 @@ impl PyTenantConfig {
     }
     
     #[classmethod]
-    fn default(_cls: &PyType) -> Self {
+    fn default(_cls: &Bound<'_, PyType>) -> Self {
         Self {
             inner: CoreTenantConfig::default(),
         }
@@ -219,7 +221,7 @@ impl PyTenantConfig {
 }
 
 /// Python wrapper for TenantMetadata
-#[pyclass(name = "TenantMetadata")]
+#[pyclass(name = "TenantMetadata", from_py_object)]
 #[derive(Clone)]
 pub struct PyTenantMetadata {
     inner: CoreTenantMetadata,
@@ -269,7 +271,7 @@ impl PyTenantMetadata {
 }
 
 /// Python wrapper for TenantInfo
-#[pyclass(name = "TenantInfo")]
+#[pyclass(name = "TenantInfo", from_py_object)]
 #[derive(Clone)]
 pub struct PyTenantInfo {
     inner: CoreTenantInfo,
@@ -348,6 +350,7 @@ impl PyTenantManager {
         }
     }
     
+    #[pyo3(signature = (tenant_id, name, config=None))]
     fn create_tenant(
         &self, 
         tenant_id: PyTenantId, 
@@ -376,6 +379,7 @@ impl PyTenantManager {
         }
     }
     
+    #[pyo3(signature = (status_filter=None))]
     fn list_tenants(&self, status_filter: Option<String>) -> PyResult<Vec<PyTenantInfo>> {
         let status = match status_filter.as_deref() {
             Some("active") => Some(eventuali_core::tenancy::tenant::TenantStatus::Active),
@@ -399,7 +403,7 @@ impl PyTenantManager {
     fn get_tenant_usage(&self, tenant_id: PyTenantId) -> PyResult<Py<PyDict>> {
         match self.inner.get_tenant_usage(&tenant_id.inner) {
             Ok(usage) => {
-                Python::with_gil(|py| {
+                Python::attach(|py| {
                     let dict = PyDict::new(py);
                     dict.set_item("tenant_id", tenant_id.as_str())?;
                     dict.set_item("daily_events", usage.daily_events)?;
@@ -408,7 +412,7 @@ impl PyTenantManager {
                     dict.set_item("total_projections", usage.total_projections)?;
                     dict.set_item("total_aggregates", usage.total_aggregates)?;
                     dict.set_item("last_updated", usage.last_updated.to_rfc3339())?;
-                    Ok(dict.into_py(py))
+                    Ok(dict.unbind())
                 })
             }
             Err(e) => Err(map_rust_error_to_python(e)),
@@ -456,7 +460,7 @@ impl PyTenantManager {
     fn get_tenants_near_limits(&self) -> Vec<Py<PyDict>> {
         let tenants = self.inner.get_tenants_near_limits();
         
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             tenants.into_iter()
                 .filter_map(|(tenant_id, usage)| {
                     let dict = PyDict::new(py);
@@ -467,7 +471,7 @@ impl PyTenantManager {
                     dict.set_item("total_projections", usage.total_projections).ok()?;
                     dict.set_item("total_aggregates", usage.total_aggregates).ok()?;
                     dict.set_item("last_updated", usage.last_updated.to_rfc3339()).ok()?;
-                    Some(dict.into_py(py))
+                    Some(dict.unbind())
                 })
                 .collect()
         })
@@ -476,7 +480,7 @@ impl PyTenantManager {
     fn get_isolation_metrics(&self) -> Py<PyDict> {
         let metrics = self.inner.get_isolation_metrics();
         
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let dict = PyDict::new(py);
             dict.set_item("total_validations", metrics.total_validations).unwrap();
             dict.set_item("successful_validations", metrics.successful_validations).unwrap();
@@ -486,13 +490,13 @@ impl PyTenantManager {
             dict.set_item("isolation_success_rate", metrics.isolation_success_rate()).unwrap();
             dict.set_item("is_performance_target_met", metrics.is_performance_target_met()).unwrap();
             dict.set_item("last_updated", metrics.last_updated.to_rfc3339()).unwrap();
-            dict.into_py(py)
+            dict.unbind()
         })
     }
 }
 
 /// Python wrapper for TenantStorageMetrics
-#[pyclass(name = "TenantStorageMetrics")]
+#[pyclass(name = "TenantStorageMetrics", from_py_object)]
 #[derive(Clone)]
 pub struct PyTenantStorageMetrics {
     inner: CoreTenantStorageMetrics,
@@ -591,7 +595,7 @@ impl PyTenantStorageMetrics {
 }
 
 /// Python wrapper for QuotaTier
-#[pyclass(name = "QuotaTier")]
+#[pyclass(name = "QuotaTier", from_py_object)]
 #[derive(Clone)]
 pub struct PyQuotaTier {
     inner: CoreQuotaTier,
@@ -613,22 +617,22 @@ impl PyQuotaTier {
     }
     
     #[classmethod]
-    fn starter(_cls: &PyType) -> Self {
+    fn starter(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreQuotaTier::Starter }
     }
     
     #[classmethod]
-    fn standard(_cls: &PyType) -> Self {
+    fn standard(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreQuotaTier::Standard }
     }
     
     #[classmethod]
-    fn professional(_cls: &PyType) -> Self {
+    fn professional(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreQuotaTier::Professional }
     }
     
     #[classmethod]
-    fn enterprise(_cls: &PyType) -> Self {
+    fn enterprise(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreQuotaTier::Enterprise }
     }
     
@@ -647,7 +651,7 @@ impl PyQuotaTier {
 }
 
 /// Python wrapper for AlertType
-#[pyclass(name = "AlertType")]
+#[pyclass(name = "AlertType", from_py_object)]
 #[derive(Clone)]
 pub struct PyAlertType {
     inner: CoreAlertType,
@@ -679,7 +683,7 @@ impl PyAlertType {
 }
 
 /// Python wrapper for QuotaCheckResult
-#[pyclass(name = "QuotaCheckResult")]
+#[pyclass(name = "QuotaCheckResult", from_py_object)]
 #[derive(Clone)]
 pub struct PyQuotaCheckResult {
     inner: CoreQuotaCheckResult,
@@ -733,7 +737,7 @@ impl PyQuotaCheckResult {
 }
 
 /// Python wrapper for QuotaAlert
-#[pyclass(name = "QuotaAlert")]
+#[pyclass(name = "QuotaAlert", from_py_object)]
 #[derive(Clone)]
 pub struct PyQuotaAlert {
     inner: CoreQuotaAlert,
@@ -798,7 +802,7 @@ impl PyQuotaAlert {
 }
 
 /// Python wrapper for BillingAnalytics
-#[pyclass(name = "BillingAnalytics")]
+#[pyclass(name = "BillingAnalytics", from_py_object)]
 #[derive(Clone)]
 pub struct PyBillingAnalytics {
     inner: CoreBillingAnalytics,
@@ -833,23 +837,23 @@ impl PyBillingAnalytics {
     
     #[getter]
     fn overage_costs(&self) -> Py<PyDict> {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let dict = PyDict::new(py);
             for (resource_type, cost) in &self.inner.overage_costs {
                 let _ = dict.set_item(format!("{resource_type:?}").to_lowercase(), cost);
             }
-            dict.into_py(py)
+            dict.unbind()
         })
     }
     
     #[getter]
     fn cost_breakdown(&self) -> Py<PyDict> {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let dict = PyDict::new(py);
             for (resource_type, cost) in &self.inner.cost_breakdown {
                 let _ = dict.set_item(format!("{resource_type:?}").to_lowercase(), cost);
             }
-            dict.into_py(py)
+            dict.unbind()
         })
     }
     
@@ -864,7 +868,7 @@ impl PyBillingAnalytics {
 }
 
 /// Python wrapper for EnhancedResourceUsage
-#[pyclass(name = "EnhancedResourceUsage")]
+#[pyclass(name = "EnhancedResourceUsage", from_py_object)]
 #[derive(Clone)]
 pub struct PyEnhancedResourceUsage {
     inner: CoreEnhancedResourceUsage,
@@ -953,7 +957,7 @@ impl PyEnhancedResourceUsage {
     fn get_alert_summary(&self) -> Py<PyDict> {
         let alert_summary = &self.inner.alert_summary;
         
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let dict = PyDict::new(py);
             let _ = dict.set_item("total_alerts", alert_summary.total_alerts);
             let _ = dict.set_item("unacknowledged_alerts", alert_summary.unacknowledged_alerts);
@@ -962,7 +966,7 @@ impl PyEnhancedResourceUsage {
             if let Some(last_alert) = alert_summary.last_alert {
                 let _ = dict.set_item("last_alert", last_alert.to_rfc3339());
             }
-            dict.into_py(py)
+            dict.unbind()
         })
     }
     
@@ -978,7 +982,7 @@ impl PyEnhancedResourceUsage {
 }
 
 /// Python wrapper for ConfigurationEnvironment
-#[pyclass(name = "ConfigurationEnvironment")]
+#[pyclass(name = "ConfigurationEnvironment", from_py_object)]
 #[derive(Clone)]
 pub struct PyConfigurationEnvironment {
     inner: CoreConfigurationEnvironment,
@@ -1000,22 +1004,22 @@ impl PyConfigurationEnvironment {
     }
     
     #[classmethod]
-    fn development(_cls: &PyType) -> Self {
+    fn development(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreConfigurationEnvironment::Development }
     }
     
     #[classmethod]
-    fn staging(_cls: &PyType) -> Self {
+    fn staging(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreConfigurationEnvironment::Staging }
     }
     
     #[classmethod]
-    fn production(_cls: &PyType) -> Self {
+    fn production(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreConfigurationEnvironment::Production }
     }
     
     #[classmethod]
-    fn testing(_cls: &PyType) -> Self {
+    fn testing(_cls: &Bound<'_, PyType>) -> Self {
         Self { inner: CoreConfigurationEnvironment::Testing }
     }
     
@@ -1030,7 +1034,7 @@ impl PyConfigurationEnvironment {
 }
 
 /// Python wrapper for ConfigurationValue
-#[pyclass(name = "ConfigurationValue")]
+#[pyclass(name = "ConfigurationValue", from_py_object)]
 #[derive(Clone)]
 pub struct PyConfigurationValue {
     inner: CoreConfigurationValue,
@@ -1154,6 +1158,7 @@ impl PyTenantConfigurationManager {
         ).map_err(|e| PyRuntimeError::new_err(format!("Configuration error: {e}")))
     }
     
+    #[pyo3(signature = (key, environment=None))]
     fn get_configuration(
         &self,
         key: &str,
@@ -1164,6 +1169,7 @@ impl PyTenantConfigurationManager {
             .map(|value| PyConfigurationValue { inner: value })
     }
     
+    #[pyo3(signature = (environment=None))]
     fn get_all_configurations(
         &self,
         environment: Option<PyConfigurationEnvironment>,
@@ -1171,13 +1177,13 @@ impl PyTenantConfigurationManager {
         let env = environment.map(|e| e.inner);
         let configs = self.inner.get_all_configurations(env);
         
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let dict = PyDict::new(py);
             for (key, value) in configs {
                 let py_value = PyConfigurationValue { inner: value };
                 let _ = dict.set_item(key, Py::new(py, py_value).unwrap());
             }
-            dict.into_py(py)
+            dict.unbind()
         })
     }
     
@@ -1194,6 +1200,7 @@ impl PyTenantConfigurationManager {
             .map_err(|e| PyRuntimeError::new_err(format!("Configuration error: {e}")))
     }
     
+    #[pyo3(signature = (environment=None))]
     fn export_configurations(
         &self,
         environment: Option<PyConfigurationEnvironment>,
@@ -1219,7 +1226,7 @@ impl PyTenantConfigurationManager {
     fn get_metrics(&self) -> Py<PyDict> {
         let metrics = self.inner.get_metrics();
         
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let dict = PyDict::new(py);
             let _ = dict.set_item("tenant_id", metrics.tenant_id.as_str());
             let _ = dict.set_item("total_configurations", metrics.total_configurations);
@@ -1231,7 +1238,7 @@ impl PyTenantConfigurationManager {
                 let _ = dict.set_item("last_change_timestamp", last_change.to_rfc3339());
             }
             
-            dict.into_py(py)
+            dict.unbind()
         })
     }
     
@@ -1249,7 +1256,7 @@ impl PyTenantConfigurationManager {
 }
 
 /// Python wrapper for HealthStatus
-#[pyclass(name = "HealthStatus")]
+#[pyclass(name = "HealthStatus", from_py_object)]
 #[derive(Clone)]
 pub struct PyHealthStatus {
     inner: CoreHealthStatus,
@@ -1273,7 +1280,7 @@ impl PyHealthStatus {
 }
 
 /// Python wrapper for TenantHealthScore
-#[pyclass(name = "TenantHealthScore")]
+#[pyclass(name = "TenantHealthScore", from_py_object)]
 #[derive(Clone)]
 pub struct PyTenantHealthScore {
     inner: CoreTenantHealthScore,
@@ -1293,12 +1300,12 @@ impl PyTenantHealthScore {
     
     #[getter]
     fn component_scores(&self) -> Py<PyDict> {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let dict = PyDict::new(py);
             for (component, score) in &self.inner.component_scores {
                 let _ = dict.set_item(component, *score);
             }
-            dict.into_py(py)
+            dict.unbind()
         })
     }
     
@@ -1340,7 +1347,7 @@ impl PyTenantHealthScore {
 }
 
 /// Python wrapper for MetricDataPoint
-#[pyclass(name = "MetricDataPoint")]
+#[pyclass(name = "MetricDataPoint", from_py_object)]
 #[derive(Clone)]
 pub struct PyMetricDataPoint {
     inner: CoreMetricDataPoint,
@@ -1371,12 +1378,12 @@ impl PyMetricDataPoint {
     
     #[getter]
     fn labels(&self) -> Py<PyDict> {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let dict = PyDict::new(py);
             for (key, value) in &self.inner.labels {
                 let _ = dict.set_item(key, value);
             }
-            dict.into_py(py)
+            dict.unbind()
         })
     }
 }
@@ -1396,6 +1403,7 @@ impl PyTenantMetricsCollector {
         }
     }
     
+    #[pyo3(signature = (name, value, labels=None))]
     fn record_metric(
         &self,
         name: String,
@@ -1403,9 +1411,9 @@ impl PyTenantMetricsCollector {
         labels: Option<Py<PyDict>>,
     ) -> PyResult<()> {
         let labels_map = if let Some(labels_py) = labels {
-            Python::with_gil(|py| {
+            Python::attach(|py| {
                 let mut map = HashMap::new();
-                let dict = labels_py.as_ref(py);
+                let dict = labels_py.bind(py);
                 
                 for item in dict.items() {
                     let (key, value) = item.extract::<(String, String)>()?;
@@ -1442,6 +1450,7 @@ impl PyTenantMetricsCollector {
         self.inner.get_current_metric_value(name)
     }
     
+    #[pyo3(signature = (name, start=None, end=None))]
     fn get_metric_timeseries(
         &self,
         name: &str,
@@ -1476,7 +1485,7 @@ impl PyTenantMetricsCollector {
     fn detect_anomalies(&self, threshold_multiplier: f64) -> Py<PyDict> {
         let anomalies = self.inner.detect_anomalies(threshold_multiplier);
         
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let dict = PyDict::new(py);
             for (metric_name, points) in anomalies {
                 let py_points: Vec<Py<PyMetricDataPoint>> = points.into_iter()
@@ -1484,14 +1493,14 @@ impl PyTenantMetricsCollector {
                     .collect();
                 let _ = dict.set_item(metric_name, py_points);
             }
-            dict.into_py(py)
+            dict.unbind()
         })
     }
     
     fn get_usage_patterns(&self) -> Py<PyDict> {
         let patterns = self.inner.get_usage_patterns();
         
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             let dict = PyDict::new(py);
             for (metric_name, pattern) in patterns {
                 let pattern_str = match pattern {
@@ -1503,7 +1512,7 @@ impl PyTenantMetricsCollector {
                 };
                 let _ = dict.set_item(metric_name, pattern_str);
             }
-            dict.into_py(py)
+            dict.unbind()
         })
     }
     
@@ -1513,6 +1522,7 @@ impl PyTenantMetricsCollector {
         }
     }
     
+    #[pyo3(signature = (format, time_range=None))]
     fn export_metrics(&self, format: String, time_range: Option<(String, String)>) -> PyResult<String> {
         let export_format = match format.as_str() {
             "json" => eventuali_core::tenancy::metrics::ExportFormat::Json,

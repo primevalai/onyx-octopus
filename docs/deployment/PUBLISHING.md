@@ -79,13 +79,13 @@ The project now includes automated CI/CD workflows:
 - **Packages**: All three packages published automatically
 - **Core Library**: Windows, macOS, Linux (x86_64 + ARM64) wheels
 - **API/MCP Servers**: Platform-independent pure Python wheels
-- **Python versions**: 3.8 - 3.12 (eventuali), 3.8+ (api-server), 3.10+ (mcp-server)
+- **Python versions**: 3.9 - 3.12 (eventuali), 3.9+ (api-server), 3.10+ (mcp-server)
 - **Security**: Trusted publishing (no stored secrets)
 
 **📁 `.github/workflows/build-manylinux.yml`**:
 - **Purpose**: Build manylinux wheels for broad Linux compatibility
 - **Targets**: x86_64, aarch64 architectures
-- **Testing**: All Python versions 3.8-3.12
+- **Testing**: Python versions 3.10-3.12
 
 ### Automated Workflow Triggers
 
@@ -229,7 +229,7 @@ eventuali (core)
 - **Linux**: x86_64, aarch64 (manylinux2014+)
 - **macOS**: x86_64, Apple Silicon (M1/M2)
 - **Windows**: x86_64
-- **Python**: 3.8, 3.9, 3.10, 3.11, 3.12
+- **Python**: 3.9, 3.10, 3.11, 3.12
 
 **Fallback**: Source distribution (sdist) compiles on any platform with Rust toolchain.
 
@@ -252,7 +252,7 @@ eventuali (core)
 
 **"No matching wheel found"**:
 - Platform not supported → Install from source
-- Python version too old → Upgrade to 3.8+
+- Python version too old → Upgrade to 3.9+
 
 **"Failed building wheel"**:
 - Missing Rust toolchain → Install via rustup.rs

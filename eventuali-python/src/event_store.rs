@@ -11,6 +11,9 @@ use std::collections::HashMap;
 use crate::event::PyEvent;
 use crate::error::map_rust_error_to_python;
 
+/// Result of an async call that returns `None` to Python; `()` would become an empty tuple
+pub(crate) const NO_RESULT: Option<()> = None;
+
 #[pyclass]
 pub struct PyEventStore {
     store: Arc<Mutex<Option<Box<dyn EventStore + Send + Sync>>>>,
@@ -32,10 +35,10 @@ impl PyEventStore {
     }
 
     #[pyo3(signature = (connection_string))]
-    pub fn create<'p>(&self, py: Python<'p>, connection_string: String) -> PyResult<&'p PyAny> {
+    pub fn create<'p>(&self, py: Python<'p>, connection_string: String) -> PyResult<Bound<'p, PyAny>> {
         let store = self.store.clone();
         
-        pyo3_asyncio::tokio::future_into_py(py, async move {
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let config = if connection_string.starts_with("postgresql://") || connection_string.starts_with("postgres://") {
                 EventStoreConfig::postgres(connection_string)
             } else if connection_string.starts_with("sqlite://") {
@@ -73,22 +76,22 @@ impl PyEventStore {
             let mut store_guard = store.lock().await;
             *store_guard = Some(event_store);
 
-            Ok(())
+            Ok(NO_RESULT)
         })
     }
 
     #[pyo3(signature = (events))]
-    pub fn save_events<'p>(&self, py: Python<'p>, events: &PyList) -> PyResult<&'p PyAny> {
+    pub fn save_events<'p>(&self, py: Python<'p>, events: &Bound<'_, PyList>) -> PyResult<Bound<'p, PyAny>> {
         let store = self.store.clone();
         let events_data = self.convert_py_events_to_rust(py, events)?;
         
-        pyo3_asyncio::tokio::future_into_py(py, async move {
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let store_guard = store.lock().await;
             if let Some(ref event_store) = *store_guard {
                 event_store.save_events(events_data)
                     .await
                     .map_err(map_rust_error_to_python)?;
-                Ok(())
+                Ok(NO_RESULT)
             } else {
                 Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
                     "EventStore not initialized"
@@ -103,23 +106,23 @@ impl PyEventStore {
         py: Python<'p>, 
         aggregate_id: String,
         from_version: Option<i64>
-    ) -> PyResult<&'p PyAny> {
+    ) -> PyResult<Bound<'p, PyAny>> {
         let store = self.store.clone();
         
-        pyo3_asyncio::tokio::future_into_py::<_, PyObject>(py, async move {
+        pyo3_async_runtimes::tokio::future_into_py::<_, Py<PyAny>>(py, async move {
             let store_guard = store.lock().await;
             if let Some(ref event_store) = *store_guard {
                 let events = event_store.load_events(&aggregate_id, from_version)
                     .await
                     .map_err(map_rust_error_to_python)?;
                 
-                Python::with_gil(|py| {
+                Python::attach(|py| {
                     let py_events = PyList::empty(py);
                     for event in events {
                         let py_event = PyEvent { inner: event };
                         py_events.append(Py::new(py, py_event)?)?;
                     }
-                    Ok(py_events.to_object(py))
+                    Ok(py_events.into_any().unbind())
                 })
             } else {
                 Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
@@ -135,23 +138,23 @@ impl PyEventStore {
         py: Python<'p>,
         aggregate_type: String,
         from_version: Option<i64>
-    ) -> PyResult<&'p PyAny> {
+    ) -> PyResult<Bound<'p, PyAny>> {
         let store = self.store.clone();
         
-        pyo3_asyncio::tokio::future_into_py::<_, PyObject>(py, async move {
+        pyo3_async_runtimes::tokio::future_into_py::<_, Py<PyAny>>(py, async move {
             let store_guard = store.lock().await;
             if let Some(ref event_store) = *store_guard {
                 let events = event_store.load_events_by_type(&aggregate_type, from_version)
                     .await
                     .map_err(map_rust_error_to_python)?;
                 
-                Python::with_gil(|py| {
+                Python::attach(|py| {
                     let py_events = PyList::empty(py);
                     for event in events {
                         let py_event = PyEvent { inner: event };
                         py_events.append(Py::new(py, py_event)?)?;
                     }
-                    Ok(py_events.to_object(py))
+                    Ok(py_events.into_any().unbind())
                 })
             } else {
                 Err(PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(
@@ -166,10 +169,10 @@ impl PyEventStore {
         &self,
         py: Python<'p>,
         aggregate_id: String
-    ) -> PyResult<&'p PyAny> {
+    ) -> PyResult<Bound<'p, PyAny>> {
         let store = self.store.clone();
         
-        pyo3_asyncio::tokio::future_into_py(py, async move {
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
             let store_guard = store.lock().await;
             if let Some(ref event_store) = *store_guard {
                 let version = event_store.get_aggregate_version(&aggregate_id)
@@ -194,11 +197,11 @@ impl PyEventStore {
 }
 
 impl PyEventStore {
-    fn convert_py_events_to_rust(&self, py: Python, events: &PyList) -> PyResult<Vec<Event>> {
+    fn convert_py_events_to_rust(&self, py: Python, events: &Bound<'_, PyList>) -> PyResult<Vec<Event>> {
         let mut rust_events = Vec::new();
         
         for item in events.iter() {
-            let py_dict = item.downcast::<PyDict>()?;
+            let py_dict = item.cast::<PyDict>()?;
             
             // Extract fields from Python dict
             let id_str: String = py_dict.get_item("event_id")?
@@ -248,7 +251,7 @@ impl PyEventStore {
             ];
             
             for item in py_dict.items() {
-                let (key, value) = item.extract::<(String, PyObject)>()?;
+                let (key, value) = item.extract::<(String, Py<PyAny>)>()?;
                 if !metadata_fields.contains(&key.as_str()) {
                     // Convert Python value to JSON value
                     let json_module = py.import("json")?;
@@ -293,7 +296,7 @@ impl PyEventStore {
                 };
                 
                 let headers = if let Ok(headers_dict) = meta_dict.get_item("headers") {
-                    let headers_dict = headers_dict.downcast::<PyDict>()?;
+                    let headers_dict = headers_dict.cast::<PyDict>()?;
                     let mut headers = HashMap::new();
                     for (k, v) in headers_dict.iter() {
                         let key: String = k.extract()?;

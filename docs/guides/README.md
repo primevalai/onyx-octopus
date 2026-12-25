@@ -244,7 +244,7 @@ All guides assume you have:
 1. **UV installed** for Python dependency management
 2. **Rust toolchain** (for building from source)
 3. **Database access** (PostgreSQL or SQLite)
-4. **Python 3.8+** with async/await support
+4. **Python 3.9+** with async/await support
 
 ### Quick Setup
 

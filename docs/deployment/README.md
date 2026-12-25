@@ -48,7 +48,7 @@ python -c "import eventuali; print('✅ Eventuali installed')"
 
 ### Platform Support
 
-**Supported Python Versions:** 3.8, 3.9, 3.10, 3.11, 3.12
+**Supported Python Versions:** 3.9, 3.10, 3.11, 3.12
 
 **Supported Platforms:**
 - **Linux**: x86_64, aarch64 (manylinux2014+)

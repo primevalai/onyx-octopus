@@ -1,5 +1,5 @@
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyList};
 
 use eventuali_core::{
     AggregateSnapshot, SnapshotService, SnapshotConfig, 
@@ -7,7 +7,7 @@ use eventuali_core::{
 };
 
 /// Python wrapper for AggregateSnapshot
-#[pyclass(name = "AggregateSnapshot")]
+#[pyclass(name = "AggregateSnapshot", from_py_object)]
 #[derive(Clone)]
 pub struct PyAggregateSnapshot {
     inner: AggregateSnapshot,
@@ -36,7 +36,7 @@ impl PyAggregateSnapshot {
     }
 
     #[getter]
-    fn state_data<'py>(&self, py: Python<'py>) -> PyResult<&'py PyBytes> {
+    fn state_data<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         Ok(PyBytes::new(py, &self.inner.state_data))
     }
 
@@ -92,7 +92,7 @@ impl From<AggregateSnapshot> for PyAggregateSnapshot {
 }
 
 /// Python wrapper for SnapshotConfig
-#[pyclass(name = "SnapshotConfig")]
+#[pyclass(name = "SnapshotConfig", from_py_object)]
 #[derive(Clone)]
 pub struct PySnapshotConfig {
     inner: SnapshotConfig,
@@ -176,7 +176,7 @@ impl PySnapshotService {
 
     /// Initialize the snapshot service with SQLite database
     fn initialize(&mut self, database_url: &str, config: &PySnapshotConfig) -> PyResult<()> {
-        pyo3_asyncio::tokio::get_runtime()
+        pyo3_async_runtimes::tokio::get_runtime()
             .block_on(async {
                 // Create database pool
                 let pool = sqlx::sqlite::SqlitePoolOptions::new()
@@ -211,7 +211,7 @@ impl PySnapshotService {
             pyo3::exceptions::PyRuntimeError::new_err("SnapshotService not initialized")
         })?;
 
-        pyo3_asyncio::tokio::get_runtime()
+        pyo3_async_runtimes::tokio::get_runtime()
             .block_on(async {
                 let snapshot = service.create_snapshot(
                     aggregate_id.to_string(),
@@ -231,7 +231,7 @@ impl PySnapshotService {
             pyo3::exceptions::PyRuntimeError::new_err("SnapshotService not initialized")
         })?;
 
-        pyo3_asyncio::tokio::get_runtime()
+        pyo3_async_runtimes::tokio::get_runtime()
             .block_on(async {
                 let snapshot = service.load_latest_snapshot(&aggregate_id.to_string())
                     .await.map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Database error: {e}")))?;
@@ -241,7 +241,7 @@ impl PySnapshotService {
     }
 
     /// Decompress snapshot data
-    fn decompress_snapshot_data(&self, snapshot: &PyAggregateSnapshot) -> PyResult<Vec<u8>> {
+    fn decompress_snapshot_data<'py>(&self, py: Python<'py>, snapshot: &PyAggregateSnapshot) -> PyResult<Bound<'py, PyList>> {
         let service = self.inner.as_ref().ok_or_else(|| {
             pyo3::exceptions::PyRuntimeError::new_err("SnapshotService not initialized")
         })?;
@@ -249,7 +249,8 @@ impl PySnapshotService {
         let decompressed = service.decompress_snapshot_data(&snapshot.inner)
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Serialization error: {e}")))?;
 
-        Ok(decompressed)
+        // A Vec<u8> would become bytes; callers get a list
+        PyList::new(py, decompressed)
     }
 
     /// Check if a snapshot should be taken
@@ -258,7 +259,7 @@ impl PySnapshotService {
             pyo3::exceptions::PyRuntimeError::new_err("SnapshotService not initialized")
         })?;
 
-        pyo3_asyncio::tokio::get_runtime()
+        pyo3_async_runtimes::tokio::get_runtime()
             .block_on(async {
                 let should_take = service.should_take_snapshot(&aggregate_id.to_string(), current_version)
                     .await.map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Database error: {e}")))?;
@@ -273,7 +274,7 @@ impl PySnapshotService {
             pyo3::exceptions::PyRuntimeError::new_err("SnapshotService not initialized")
         })?;
 
-        pyo3_asyncio::tokio::get_runtime()
+        pyo3_async_runtimes::tokio::get_runtime()
             .block_on(async {
                 let cleaned_count = service.cleanup_old_snapshots()
                     .await.map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(format!("Database error: {e}")))?;

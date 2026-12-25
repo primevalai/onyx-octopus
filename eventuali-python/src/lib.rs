@@ -44,7 +44,7 @@ use tenancy::{
 };
 
 #[pymodule]
-fn _eventuali(py: Python, m: &PyModule) -> PyResult<()> {
+fn _eventuali(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyEventStore>()?;
     m.add_class::<PyEvent>()?;
     m.add_class::<PyAggregate>()?;
