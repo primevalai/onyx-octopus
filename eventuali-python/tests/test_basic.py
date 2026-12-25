@@ -2,11 +2,25 @@
 Basic tests for Eventuali functionality.
 """
 
+from importlib.metadata import version
+
 import pytest
 import asyncio
+from click.testing import CliRunner
+
+import eventuali
 from eventuali import EventStore
+from eventuali.cli import main
 from eventuali.event import UserRegistered, UserEmailChanged
 from eventuali.aggregate import User
+
+
+def test_version_is_the_package_version():
+    """The module and the command line show the installed version."""
+    result = CliRunner().invoke(main, ["--version"])
+
+    assert eventuali.__version__ == version("eventuali")
+    assert result.output == f"eventuali, version {version('eventuali')}\n"
 
 
 class TestEventSourcing:

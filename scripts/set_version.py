@@ -1,15 +1,22 @@
 """Write one version into the three Python packages before a build.
 
-Run it from the repository root:
+Run it from the repository root with a version X.Y.Z or X.Y.Z.devN:
 
-    uv run --no-project python scripts/set_version.py 0.3.0 --require-core
+    uv run --no-project python scripts/set_version.py 0.3.0
+
+A "v" before the version is allowed. For a version X.Y.Z, the servers require
+that version of our other packages or later.
 """
-import argparse
 import re
 import sys
 from pathlib import Path
 
-SERVERS = ["eventuali-api-server", "eventuali-mcp-server"]
+NUMBER = "(0|[1-9][0-9]*)"
+VERSION = rf"v?(?P<version>{NUMBER}\.{NUMBER}\.{NUMBER}(?P<dev>\.dev{NUMBER})?)"
+REQUIREMENTS = {
+    "eventuali-api-server": ["eventuali"],
+    "eventuali-mcp-server": ["eventuali", "eventuali-api-server"],
+}
 
 
 def replace_line(path, pattern, line):
@@ -20,26 +27,23 @@ def replace_line(path, pattern, line):
     path.write_text(text, encoding="utf-8")
 
 
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("version")
-parser.add_argument(
-    "--require-core",
-    action="store_true",
-    help="make the servers require this version of eventuali or later",
-)
-arguments = parser.parse_args()
+match = re.fullmatch(VERSION, sys.argv[1])
+if match is None:
+    sys.exit(f"Not a version X.Y.Z or X.Y.Z.devN: {sys.argv[1]!a}")
+version = match["version"]
 
-for package in ["eventuali-python", *SERVERS]:
+for package in ["eventuali-python", *REQUIREMENTS]:
     replace_line(
         Path(package, "pyproject.toml"),
         r'^version = ".*"$',
-        f'version = "{arguments.version}"',
+        f'version = "{version}"',
     )
 
-if arguments.require_core:
-    for package in SERVERS:
-        replace_line(
-            Path(package, "pyproject.toml"),
-            r'^    "eventuali",$',
-            f'    "eventuali>={arguments.version}",',
-        )
+if match["dev"] is None:
+    for package, requirements in REQUIREMENTS.items():
+        for requirement in requirements:
+            replace_line(
+                Path(package, "pyproject.toml"),
+                rf'^    "{requirement}",$',
+                f'    "{requirement}>={version}",',
+            )

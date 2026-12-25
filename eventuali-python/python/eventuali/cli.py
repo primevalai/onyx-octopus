@@ -114,7 +114,7 @@ def print_warning(message: str):
 
 
 @click.group()
-@click.version_option(version='0.2.0', prog_name='eventuali')
+@click.version_option(package_name='eventuali', prog_name='eventuali')
 @click.option('--config', '-c', help='Configuration file path')
 @click.option('--verbose', '-v', is_flag=True, help='Enable verbose output')
 @click.pass_context

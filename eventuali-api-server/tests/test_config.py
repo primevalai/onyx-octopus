@@ -1,8 +1,11 @@
 """Tests for configuration management."""
 
 import os
+from importlib.metadata import version
+
 import pytest
 
+import eventuali_api_server
 from eventuali_api_server.config import APIServerConfig, get_config, set_config
 
 
@@ -17,7 +20,15 @@ def test_default_config():
     assert config.data_dir == ".events"
     assert config.database_timeout == 10.0
     assert config.title == "Eventuali API Server"
-    assert config.version == "0.1.0"
+    assert config.version == version("eventuali-api-server")
+
+
+def test_version_is_the_package_version(monkeypatch):
+    """The module and the environment default show the installed version."""
+    monkeypatch.delenv("API_VERSION", raising=False)
+
+    assert eventuali_api_server.__version__ == version("eventuali-api-server")
+    assert APIServerConfig.from_env().version == version("eventuali-api-server")
 
 
 def test_cors_defaults():
