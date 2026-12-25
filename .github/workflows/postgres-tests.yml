@@ -1,0 +1,42 @@
+name: PostgreSQL tests
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-tests:
+    name: PostgreSQL tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:18.1-alpine@sha256:aa6eb304ddb6dd26df23d05db4e5cb05af8951cda3e0dc57731b771e0ef4ab29
+        env:
+          POSTGRES_USER: eventuali
+          POSTGRES_PASSWORD: eventuali
+          POSTGRES_DB: eventuali_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U eventuali -d eventuali_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Run PostgreSQL tests
+      env:
+        EVENTUALI_REQUIRE_POSTGRES: "1"
+      run: cargo test -p eventuali-core --test postgres_test

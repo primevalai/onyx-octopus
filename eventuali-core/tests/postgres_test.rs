@@ -4,20 +4,166 @@ use eventuali_core::{
 use uuid::Uuid;
 
 // Note: These tests require PostgreSQL to be running
-// They are conditional and will be skipped if PostgreSQL is not available
+// They are skipped only if no server accepts a connection. Set
+// EVENTUALI_REQUIRE_POSTGRES to make a missing server a failure too.
 
-const POSTGRES_URL: &str = "postgresql://eventuali:eventuali@localhost/eventuali_test";
+const POSTGRES_ADDRESS: &str = "localhost:5432";
+const POSTGRES_URL: &str = "postgresql://eventuali:eventuali@localhost:5432/eventuali_test";
 
-async fn setup_postgres_test_db() -> Option<Box<dyn eventuali_core::EventStore + Send + Sync>> {
-    // Try to connect to PostgreSQL - skip tests if not available
-    let config = EventStoreConfig::postgres(POSTGRES_URL.to_string());
-    match create_event_store(config).await {
-        Ok(store) => Some(store),
-        Err(_) => {
+async fn postgres_is_available() -> bool {
+    match tokio::net::TcpStream::connect(POSTGRES_ADDRESS).await {
+        Ok(_) => true,
+        Err(error) => {
+            assert!(
+                std::env::var_os("EVENTUALI_REQUIRE_POSTGRES").is_none(),
+                "PostgreSQL is required but not available: {error}"
+            );
             println!("PostgreSQL not available, skipping PostgreSQL tests");
-            None
+            false
         }
     }
+}
+
+async fn setup_postgres_test_db() -> Option<Box<dyn eventuali_core::EventStore + Send + Sync>> {
+    if !postgres_is_available().await {
+        return None;
+    }
+    let config = EventStoreConfig::postgres(POSTGRES_URL.to_string());
+    Some(create_event_store(config).await.expect("event store setup failed"))
+}
+
+/// Create an empty schema and return its name and a URL that selects it.
+async fn create_empty_schema(pool: &sqlx::PgPool) -> (String, String) {
+    let schema = format!("test_{}", Uuid::new_v4().simple());
+    sqlx::raw_sql(&format!("CREATE SCHEMA {schema}")).execute(pool).await.unwrap();
+    let url = format!("{POSTGRES_URL}?options[search_path]={schema}");
+    (schema, url)
+}
+
+async fn drop_schema(pool: &sqlx::PgPool, schema: &str) {
+    sqlx::raw_sql(&format!("DROP SCHEMA {schema} CASCADE")).execute(pool).await.unwrap();
+}
+
+#[tokio::test]
+async fn test_postgres_concurrent_setup() {
+    if !postgres_is_available().await {
+        return; // Skip test
+    }
+    let pool = sqlx::PgPool::connect(POSTGRES_URL).await.unwrap();
+
+    for _ in 0..20 {
+        let (schema, url) = create_empty_schema(&pool).await;
+        let setups = (0..4).map(|_| create_event_store(EventStoreConfig::postgres(url.clone())));
+        let errors: Vec<_> = futures::future::join_all(setups)
+            .await
+            .into_iter()
+            .filter_map(|result| result.err())
+            .collect();
+        drop_schema(&pool, &schema).await;
+
+        assert!(errors.is_empty(), "concurrent setup failed: {errors:?}");
+    }
+}
+
+#[tokio::test]
+async fn test_postgres_failed_setup_changes_nothing() {
+    if !postgres_is_available().await {
+        return; // Skip test
+    }
+    let pool = sqlx::PgPool::connect(POSTGRES_URL).await.unwrap();
+    let (schema, url) = create_empty_schema(&pool).await;
+
+    // The first index fits this table; the second one needs a missing column
+    sqlx::raw_sql(&format!("CREATE TABLE {schema}.events (aggregate_id VARCHAR)"))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let error = create_event_store(EventStoreConfig::postgres(url)).await.err();
+    let index_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pg_indexes WHERE schemaname = $1")
+        .bind(&schema)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    drop_schema(&pool, &schema).await;
+
+    let message = error.expect("setup must fail").to_string();
+    assert!(message.contains("aggregate_type"), "unexpected error: {message}");
+    assert_eq!(index_count, 0);
+}
+
+#[tokio::test]
+async fn test_postgres_existing_schema_needs_no_write_access() {
+    if !postgres_is_available().await {
+        return; // Skip test
+    }
+    let pool = sqlx::PgPool::connect(POSTGRES_URL).await.unwrap();
+    let (schema, url) = create_empty_schema(&pool).await;
+    let read_only_url = format!("{url}&options[default_transaction_read_only]=on");
+
+    let without_schema = create_event_store(EventStoreConfig::postgres(read_only_url.clone())).await.err();
+    let first_setup = create_event_store(EventStoreConfig::postgres(url)).await.err();
+    let with_schema = create_event_store(EventStoreConfig::postgres(read_only_url)).await.err();
+    drop_schema(&pool, &schema).await;
+
+    let message = without_schema.expect("setup must fail without the schema").to_string();
+    assert!(message.contains("read-only transaction"), "unexpected error: {message}");
+    assert!(first_setup.is_none(), "first setup failed: {first_setup:?}");
+    assert!(with_schema.is_none(), "setup wrote to an existing schema: {with_schema:?}");
+}
+
+#[tokio::test]
+async fn test_postgres_setup_ignores_tables_later_in_the_search_path() {
+    if !postgres_is_available().await {
+        return; // Skip test
+    }
+    let pool = sqlx::PgPool::connect(POSTGRES_URL).await.unwrap();
+    let (other_schema, other_url) = create_empty_schema(&pool).await;
+    let (schema, url) = create_empty_schema(&pool).await;
+
+    let other_setup = create_event_store(EventStoreConfig::postgres(other_url)).await.err();
+    let setup = create_event_store(EventStoreConfig::postgres(format!("{url},{other_schema}"))).await.err();
+    let table_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pg_tables WHERE schemaname = $1")
+        .bind(&schema)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    drop_schema(&pool, &schema).await;
+    drop_schema(&pool, &other_schema).await;
+
+    assert!(other_setup.is_none(), "setup of the other schema failed: {other_setup:?}");
+    assert!(setup.is_none(), "setup failed: {setup:?}");
+    assert_eq!(table_count, 1);
+}
+
+#[tokio::test]
+async fn test_postgres_existing_schema_does_not_wait_for_writers() {
+    if !postgres_is_available().await {
+        return; // Skip test
+    }
+    let pool = sqlx::PgPool::connect(POSTGRES_URL).await.unwrap();
+    let (schema, url) = create_empty_schema(&pool).await;
+    if let Err(error) = create_event_store(EventStoreConfig::postgres(url.clone())).await {
+        drop_schema(&pool, &schema).await;
+        panic!("first setup failed: {error:?}");
+    }
+
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::raw_sql(&format!("LOCK TABLE {schema}.events IN ROW EXCLUSIVE MODE"))
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let second_setup = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        create_event_store(EventStoreConfig::postgres(url)),
+    )
+    .await
+    .map(|result| result.err());
+    writer.rollback().await.unwrap();
+    drop_schema(&pool, &schema).await;
+
+    let error = second_setup.expect("setup waited for an open write transaction");
+    assert!(error.is_none(), "second setup failed: {error:?}");
 }
 
 #[tokio::test]
@@ -181,6 +327,7 @@ async fn test_postgres_performance() {
     };
     
     let event_count = 500; // Smaller count for PostgreSQL network overhead
+    let prefix = format!("postgres-perf-{}", Uuid::new_v4());
     let mut events = Vec::new();
     
     for i in 0..event_count {
@@ -191,7 +338,7 @@ async fn test_postgres_performance() {
         })).unwrap();
         
         let event = Event::new(
-            format!("postgres-perf-{}", i % 50), // 50 different aggregates
+            format!("{prefix}-{}", i % 50), // 50 different aggregates
             "PerformanceTest".to_string(),
             "PerformanceEvent".to_string(),
             1,
@@ -215,7 +362,7 @@ async fn test_postgres_performance() {
     
     // Test individual aggregate loading
     let load_start = std::time::Instant::now();
-    let test_events = store.load_events(&"postgres-perf-25".to_string(), None).await.unwrap();
+    let test_events = store.load_events(&format!("{prefix}-25"), None).await.unwrap();
     let load_duration = load_start.elapsed();
     
     assert!(test_events.len() == 10); // Should have 10 events for this aggregate
