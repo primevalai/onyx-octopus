@@ -1,11 +1,14 @@
 use super::random_bytes;
 use crate::{EventualiError, Result};
-use argon2::{Argon2, PasswordHasher, password_hash};
+use argon2::{Argon2, PasswordHasher, PasswordVerifier, password_hash};
 use base64::{Engine as _, engine::general_purpose};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Utc, Duration};
 use uuid::Uuid;
+
+/// Has the parameters of `Argon2::default()`, and is the hash of no known password
+const DUMMY_PASSWORD_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 /// Role-Based Access Control (RBAC) implementation
 pub struct RbacManager {
@@ -326,6 +329,14 @@ impl RbacManager {
     ///
     /// The manager stores an Argon2id hash. It keeps the existing sessions of the user.
     pub fn set_password(&mut self, user_id: &str, password: &str) -> Result<()> {
+        if !self.users.contains_key(user_id) {
+            return Err(EventualiError::Validation(format!("User {user_id} not found")));
+        }
+        
+        if password.is_empty() {
+            return Err(EventualiError::Validation("The password cannot be empty".to_string()));
+        }
+        
         let hash = Argon2::default()
             .hash_password_with_salt(password.as_bytes(), &random_bytes(16)?)
             .map_err(password_hash_error)?;
@@ -430,39 +441,38 @@ impl RbacManager {
     
     /// Authenticate user and create session
     pub fn authenticate(&mut self, username: &str, password: &str, ip_address: Option<String>) -> Result<String> {
-        let user_info = {
-            let user = self.users.values()
-                .find(|u| u.username == username && u.is_active)
-                .ok_or_else(|| EventualiError::Authentication("Invalid credentials".to_string()))?;
-            (user.user_id.clone(), user.username.clone())
-        };
+        let user_id = self.users.values()
+            .find(|u| u.username == username && u.is_active)
+            .map(|u| u.user_id.clone());
+        let password_matches = self.verify_password(user_id.as_deref(), password);
+        let user_id = user_id
+            .ok_or_else(|| EventualiError::Authentication("Invalid credentials".to_string()))?;
         
-        // In production, verify password hash
-        if self.verify_password(password) {
+        if password_matches {
             let session_id = Uuid::new_v4().to_string();
             let token = self.generate_session_token()?;
             
             let session = Session {
                 session_id: session_id.clone(),
-                user_id: user_info.0.clone(),
+                user_id: user_id.clone(),
                 token: token.clone(),
                 created_at: Utc::now(),
                 expires_at: Utc::now() + Duration::hours(8),
                 ip_address: ip_address.clone(),
                 user_agent: None,
-                permissions_cache: self.get_effective_permissions(&user_info.0)?,
+                permissions_cache: self.get_effective_permissions(&user_id)?,
                 is_active: true,
             };
             
             self.sessions.insert(session_id.clone(), session);
             
             // Update user last login
-            let user = self.users.get_mut(&user_info.0).unwrap();
+            let user = self.users.get_mut(&user_id).unwrap();
             user.last_login = Some(Utc::now());
             
             self.audit_log.push(AuditEntry {
                 audit_id: Uuid::new_v4().to_string(),
-                user_id: user_info.0.clone(),
+                user_id: user_id.clone(),
                 action: "authentication:success".to_string(),
                 resource: "session".to_string(),
                 resource_id: Some(session_id.clone()),
@@ -478,7 +488,7 @@ impl RbacManager {
         } else {
             self.audit_log.push(AuditEntry {
                 audit_id: Uuid::new_v4().to_string(),
-                user_id: user_info.0.clone(),
+                user_id: user_id.clone(),
                 action: "authentication:failure".to_string(),
                 resource: "session".to_string(),
                 resource_id: None,
@@ -601,10 +611,16 @@ impl RbacManager {
         self.sessions.values().find(|session| session.token == token)
     }
     
-    /// Verify password (simplified for example)
-    fn verify_password(&self, _password: &str) -> bool {
-        // In production, use proper password hashing (bcrypt, scrypt, argon2)
-        true
+    /// Verify a password against the stored hash
+    ///
+    /// Without a stored hash the work is the same, so that the response time does not show
+    /// which usernames exist.
+    fn verify_password(&self, user_id: Option<&str>, password: &str) -> bool {
+        let stored_hash = user_id.and_then(|id| self.password_hashes.get(id));
+        let hash = stored_hash.map_or(DUMMY_PASSWORD_HASH, String::as_str);
+        let matches = Argon2::default().verify_password(password.as_bytes(), hash).is_ok();
+        
+        stored_hash.is_some() && matches
     }
     
     /// Audit access attempt
