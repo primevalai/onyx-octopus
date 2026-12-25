@@ -219,7 +219,7 @@ class DatabaseManager:
             store = await self.get_store()
             # Try a simple query to verify connection
             await asyncio.wait_for(
-                store.load_events_by_type("system_aggregate", limit=1),
+                store.get_aggregate_version("system"),
                 timeout=5.0
             )
             return True

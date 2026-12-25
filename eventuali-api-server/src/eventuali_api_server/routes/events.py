@@ -1,12 +1,13 @@
 """Event routes for the API server."""
 
 import asyncio
+import json
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 from uuid import uuid4
 
-from eventuali import Event
+from eventuali import Aggregate, Event, EventStore
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sse_starlette.sse import EventSourceResponse
 
@@ -24,7 +25,57 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/events", tags=["events"])
 
 
-class AgentEvent(Event):
+class ServerEvent(Event):
+    """Base class for the events of this server."""
+    
+    def model_dump(self, **kwargs) -> Dict[str, Any]:
+        """Convert to JSON types: the store replaces an ID or time that is not text."""
+        return super().model_dump(**{"mode": "json", **kwargs})
+
+
+class EventLog(Aggregate):
+    """An aggregate that stores events and has no other state."""
+    
+    aggregate_type: str
+    
+    def get_aggregate_type(self) -> str:
+        """Get the aggregate type of the events."""
+        return self.aggregate_type
+    
+    def apply_agent_event(self, event: Event) -> None:
+        """Accept an agent event."""
+    
+    def apply_workflow_event(self, event: Event) -> None:
+        """Accept a workflow event."""
+    
+    def apply_system_event(self, event: Event) -> None:
+        """Accept a system event."""
+
+
+async def append_event(store: EventStore, event: ServerEvent) -> None:
+    """Store an event as the next version of its aggregate."""
+    if event.timestamp.tzinfo is None:
+        event.timestamp = event.timestamp.replace(tzinfo=timezone.utc)
+    
+    version = await store.get_aggregate_version(event.aggregate_id) or 0
+    while True:
+        log = EventLog(
+            id=event.aggregate_id,
+            version=version,
+            aggregate_type=event.aggregate_type
+        )
+        log.apply(event)
+        try:
+            return await store.save(log)
+        except Exception:
+            # Try again only if another request took this version
+            current = await store.get_aggregate_version(event.aggregate_id) or 0
+            if current == version:
+                raise
+            version = current
+
+
+class AgentEvent(ServerEvent):
     """Agent lifecycle events."""
     
     def __init__(
@@ -51,7 +102,7 @@ class AgentEvent(Event):
         self.attributes = attributes or {}
 
 
-class WorkflowEvent(Event):
+class WorkflowEvent(ServerEvent):
     """Workflow lifecycle events."""
     
     def __init__(
@@ -74,7 +125,7 @@ class WorkflowEvent(Event):
         self.attributes = attributes or {}
 
 
-class SystemEvent(Event):
+class SystemEvent(ServerEvent):
     """System lifecycle events."""
     
     def __init__(
@@ -113,7 +164,7 @@ async def emit_agent_event(
             timestamp=request.timestamp or datetime.utcnow()
         )
         
-        await store.append_events([event])
+        await append_event(store, event)
         
         return EventResponse(
             success=True,
@@ -142,7 +193,7 @@ async def emit_workflow_event(
             timestamp=request.timestamp or datetime.utcnow()
         )
         
-        await store.append_events([event])
+        await append_event(store, event)
         
         return EventResponse(
             success=True,
@@ -170,7 +221,7 @@ async def emit_system_event(
             timestamp=request.timestamp or datetime.utcnow()
         )
         
-        await store.append_events([event])
+        await append_event(store, event)
         
         return EventResponse(
             success=True,
@@ -277,7 +328,7 @@ async def stream_events(
                 for event in events:
                     yield {
                         "event": "event",
-                        "data": event
+                        "data": json.dumps(event)
                     }
                 
                 last_check = datetime.utcnow().isoformat()
@@ -287,7 +338,7 @@ async def stream_events(
                 logger.error(f"Error in event stream: {e}")
                 yield {
                     "event": "error",
-                    "data": {"error": str(e)}
+                    "data": json.dumps({"error": str(e)})
                 }
                 await asyncio.sleep(5)
     
