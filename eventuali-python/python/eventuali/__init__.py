@@ -5,6 +5,8 @@ This package provides a high-performance event sourcing library that combines
 the performance and memory safety of Rust with the ease of use of Python.
 """
 
+from importlib.metadata import version as _version
+
 from ._eventuali import (
     PyEventStore as _PyEventStore, 
     PyEvent as _PyEvent, 
@@ -120,7 +122,7 @@ from .streaming import (
 from .snapshot import SnapshotService, SnapshotConfig, AggregateSnapshot
 from .exceptions import *
 
-__version__ = "0.1.1"
+__version__ = _version("eventuali")
 __author__ = "PrimevalAI"
 __email__ = "info@primeval.ai"
 
