@@ -51,6 +51,8 @@ def find_input_error(request: EventRequest, text_field: Optional[str]) -> Option
         if depth > MAX_DEPTH and isinstance(value, (dict, list)):
             return f"attributes can have at most {MAX_DEPTH} nested levels"
         if isinstance(value, dict):
+            if any(name.startswith("$") for name in value):
+                return "attribute names cannot start with $"
             values += [(item, depth + 1) for pair in value.items() for item in pair]
         elif isinstance(value, list):
             values += [(item, depth + 1) for item in value]
