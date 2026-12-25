@@ -163,6 +163,23 @@ def test_a_failed_connection_does_not_show_the_url(run, command, url):
     assert SECRET not in result.output
 
 
+@pytest.mark.parametrize("url", [
+    f"{POSTGRES_URL}?sslmode=hidden{mark}secret"
+    for mark in ("+", '"', "%22", "\\", "%5C", "%0A", "#")
+] + ["sqlite://events.db?hiddensecret"])
+def test_a_failed_connection_does_not_show_a_changed_value(
+    run, tmp_path, monkeypatch, url
+):
+    """The driver decodes, escapes or cuts a value before it repeats it."""
+    monkeypatch.chdir(tmp_path)
+
+    result = run("migrate", "--database-url", url)
+
+    assert result.exit_code == 1
+    assert "hidden" not in result.output
+    assert "secret" not in result.output
+
+
 @pytest.mark.parametrize("command", COMMANDS)
 def test_no_command_shows_an_error_that_repeats_the_password(
     run, tmp_path, monkeypatch, command
