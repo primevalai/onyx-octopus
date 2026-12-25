@@ -170,13 +170,18 @@ let store = create_event_store(config).await?;
 ### Event Encryption
 
 ```rust
-use eventuali_core::{EventEncryption, KeyManager, EncryptionAlgorithm};
+use eventuali_core::{EventData, EventEncryption, KeyManager};
 
-let key_manager = KeyManager::new();
-let encryption = EventEncryption::new(key_manager, EncryptionAlgorithm::AesGcm);
+let mut key_manager = KeyManager::new();
+key_manager.add_key(KeyManager::generate_key("primary".to_string())?)?;
+let encryption = EventEncryption::new(key_manager);
 
-// Events are automatically encrypted/decrypted
+let data = EventData::Json(serde_json::json!({"name": "Ann"}));
+let encrypted = encryption.encrypt_event_data(&data)?;
+let decrypted = encryption.decrypt_event_data(&encrypted)?;
 ```
+
+The event stores do not encrypt events. Your code must encrypt and decrypt the data.
 
 ### Multi-tenancy
 

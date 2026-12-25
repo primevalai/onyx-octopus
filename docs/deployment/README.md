@@ -592,26 +592,20 @@ store = await EventStore.create(DATABASE_URL)
 
 ### Event Encryption
 
-**Production Encryption Setup:**
+The event store does not encrypt events. Your code must encrypt and decrypt the data:
 
 ```python
-from eventuali.security import EventEncryption, KeyManager
+from eventuali import EventEncryption, KeyManager
 
-# Configure encryption
-key_manager = KeyManager({
-    "key_source": "environment",  # or "vault", "kms"
-    "rotation_enabled": True,
-    "rotation_interval": "30d"
-})
+key_manager = KeyManager()
+key_manager.add_key(KeyManager.generate_key("primary"))
+encryption = EventEncryption.from_key_manager(key_manager)
 
-encryption = EventEncryption(key_manager)
-
-# Create encrypted event store
-store = await EventStore.create(
-    connection_string=DATABASE_URL,
-    encryption=encryption
-)
+encrypted = encryption.encrypt_json_data('{"name": "Ann"}')
+decrypted = encryption.decrypt_to_json(encrypted)
 ```
+
+Keep the key outside the database. Without it, nobody can read the data.
 
 *Based on: [`examples/22_event_encryption_at_rest.py`](../../examples/22_event_encryption_at_rest.py)*
 
