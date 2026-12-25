@@ -108,6 +108,7 @@ def test_backup_file_names_only_the_database_type(run, store, tmp_path):
 
 @pytest.mark.parametrize("source, shown", [
     (POSTGRES_URL, "Source database: postgresql"),
+    (f"postgres://user:{SECRET}@127.0.0.1/events", "Source database: postgresql"),
     ("sqlite", "Source database: sqlite"),
     (None, "Source database: unknown"),
 ])
@@ -176,11 +177,55 @@ def test_no_command_shows_an_error_that_repeats_the_password(
     options = [o for o in COMMANDS[command] if o != "--dry-run"]
     if command == "rollback":
         options.append("--force")
+    if command == "health":
+        options.append("--verbose")
 
     result = run("--verbose", command, "--database-url", POSTGRES_URL, *options)
 
     assert result.exit_code == 1
     assert "repeats a part of the connection string" in result.output
+    assert SECRET not in result.output
+
+
+@pytest.mark.parametrize("failing_call", [1, 4, 6, 8])
+def test_no_health_check_shows_an_error_that_repeats_the_password(
+    run, store, monkeypatch, failing_call
+):
+    """Each check of the health command can fail; the clock fails here."""
+    calls = iter(range(1, 100))
+
+    def clock():
+        call = next(calls)
+        if call == failing_call:
+            raise RuntimeError(f"bad value {SECRET}")
+        return call / 1000
+
+    monkeypatch.setattr(cli.time, "time", clock)
+
+    result = run("health", "--verbose", "--database-url", POSTGRES_URL)
+
+    assert "repeats a part of the connection string" in result.output
+    assert SECRET not in result.output
+
+
+def test_restore_does_not_show_an_aggregate_error_with_the_password(
+    run, store, tmp_path, monkeypatch
+):
+    """The warning about one aggregate does not repeat the password."""
+    real_print = cli.print_info
+
+    def print_info(message):
+        if message.startswith("Restored"):
+            raise RuntimeError(f"bad value {SECRET}")
+        real_print(message)
+
+    monkeypatch.setattr(cli, "print_info", print_info)
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps({"metadata": {}, "events": [{"aggregate_id": "a"}]}))
+
+    result = run("restore", "--input", str(path), "--database-url", POSTGRES_URL)
+
+    assert "Failed to restore aggregate a: the reason repeats" in result.output
     assert SECRET not in result.output
 
 
