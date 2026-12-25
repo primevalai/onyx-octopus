@@ -1,6 +1,7 @@
 """The store keeps the ID, the time and the correlation fields of an event."""
 
 import os
+import time as time_module
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import List
 from uuid import UUID, uuid4
@@ -125,6 +126,32 @@ async def test_a_time_without_a_zone_is_utc(url, event_class):
     ):
         for event in await save_and_load(store, event_class(timestamp=time)):
             assert event.timestamp == time.replace(tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def local_time_zone(monkeypatch):
+    """A local time that is not UTC."""
+    if not hasattr(time_module, "tzset"):
+        pytest.skip("this system cannot change the local time zone")
+    monkeypatch.setenv("TZ", "XXX+7")
+    time_module.tzset()
+    yield
+    monkeypatch.undo()
+    time_module.tzset()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event_class", [Event, JsonEvent])
+@pytest.mark.parametrize("url", BACKENDS, ids=["sqlite", "postgresql"])
+async def test_utcnow_is_kept_with_another_local_time_zone(url, event_class, local_time_zone):
+    store = await open_store(url)
+    assert datetime.now().astimezone().utcoffset() == timedelta(hours=-7)
+
+    for event in (event_class(), event_class(timestamp=datetime.utcnow())):
+        assert event.timestamp.tzinfo is None
+        assert abs(event.timestamp.replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)) < timedelta(minutes=1)
+        for loaded in await save_and_load(store, event):
+            assert loaded.timestamp == event.timestamp.replace(tzinfo=timezone.utc)
 
 
 @pytest.mark.asyncio
